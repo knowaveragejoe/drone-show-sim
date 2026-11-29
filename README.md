@@ -61,7 +61,7 @@ The sidebar has three tabs. A click on the title of a section folds it; the page
 | Drones | Lists each drone with its position and speed at the current time. |
 
 The sidebar header has Undo and Redo buttons and a Project menu. Every change to the show can be undone; a slider drag counts as one step.
-The show saves in your browser as you work, so a page reload brings it back. In the Project menu, New show starts again from the default show (Undo brings the old one back), and Import and Export load and save the show as a JSON file.
+The show saves in your browser as you work, so a page reload brings it back. In the Project menu, New show starts again from the default show (Undo brings the old one back), and Import and Export load and save the show as a JSON file. Export for drones saves the show for real drones (see below).
 
 The Project menu also opens two demo shows. First light is a short show of four shapes. The works shows most features at once: gradients, tilts, swings, two OBJ models, three SVG drawings, a light chase, the spread, and every flight light effect. Undo brings your own show back. The demo files are in the `demos` folder; to add one, export a show into that folder and list it in `src/demos.js`.
 
@@ -91,6 +91,18 @@ In short:
 4. When a direct flight would still bring drones too close, the fleet spreads out first: the formations grow, the drones cross, and the new formation closes up. A larger spacing at both ends makes the crossing safe, and the pairs stay the best ones. The formations grow only as much as an exact check of the crossing needs: when both grow by the same factor, every distance in the crossing grows by that factor too.
 5. In each flight, all drones fly on one shared accelerate, cruise, brake profile. The profile is the fastest one that keeps every drone inside every limit.
 6. As in real shows, the rows of the takeoff grid lift off one after another to a low hover layer, and the fleet flies on from there. The landing is the same in reverse. A straight climb keeps every drone's distance across, so the rows cannot collide, and the hover layer can spread out like a formation.
+
+## Fly it on real drones
+
+Project → Export for drones… saves `show-skybrush-csv.zip`: one CSV file per drone, in the format that Skybrush Studio for Blender imports. Each line gives the time in milliseconds, the position in meters, and the light color from 0 to 255. The dialog sets the frame rate: 4, 10, or 25 per second. Lights that twinkle, pulse, or strobe need 25.
+
+1. Export the show. The dialog warns when the Checks panel lists problems, or when the show does not land.
+2. In Blender with Skybrush Studio, import the ZIP file with "Import Skybrush zipped CSV". Each file becomes one drone.
+3. From Skybrush Studio, make the compiled show file (`.skyc`), and fly it with Skybrush Live.
+
+The axes are the axes of the simulator: x to the right of the audience, y away from the audience, z up, and the middle of the takeoff grid at 0, 0, 0. Set the place and the heading of the show in the flight software.
+
+The simulator does not model wind, GPS error, or batteries. Check the show in the flight software, and follow the rules for drone flights where you fly.
 
 ## Test it
 

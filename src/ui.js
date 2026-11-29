@@ -10,6 +10,7 @@ import {
   speedAt,
 } from './plan.js';
 import { DEMOS } from './demos.js';
+import { DEFAULT_EXPORT_FRAME_RATE, EXPORT_FRAME_RATES, SKYBRUSH_ZIP_NAME, frameTimes } from './export.js';
 import { BUILTIN_SHAPES } from './shapes.js';
 import { VERSION } from './version.js';
 import {
@@ -29,6 +30,14 @@ import {
 } from './state.js';
 
 /**
+ * @typedef {object} DroneExportInfo
+ * @property {number} count number of drones
+ * @property {number} total length of the show, seconds
+ * @property {number} problems number of problems in the Checks panel
+ * @property {boolean} lands true when the show ends with the landing
+ */
+
+/**
  * A view of the View menu: the whole show, or the selected formation from a fixed direction or
  * from the audience seat.
  * @typedef {'show' | import('./camera.js').FixedView | 'audience'} CameraView
@@ -42,6 +51,8 @@ import {
  * @property {() => void} addFormation
  * @property {() => void} removeFormation
  * @property {() => void} duplicateFormation puts a copy of the selected formation right after it
+ * @property {() => DroneExportInfo} droneExportInfo what the export for drones holds, and the reasons not to fly yet
+ * @property {(fps: number) => Promise<Uint8Array<ArrayBuffer>>} exportForDrones makes the Skybrush CSV ZIP file
  * @property {(step: number) => void} moveFormation -1 moves the formation earlier, 1 later
  * @property {(from: number, to: number) => void} moveFormationTo moves a formation to a new place
  * @property {(land: boolean) => void} setLandAtEnd
@@ -190,6 +201,7 @@ export function createUi(actions) {
     download(PROJECT_FILE_NAME, actions.projectText());
   });
   const projectError = byId('project-error');
+  wireDroneExport(actions, projectError);
   wireFilePicker(byId('import-project'), byId('project-file'), projectError, (fileName, text) =>
     actions.importProject(text),
   );
@@ -291,7 +303,7 @@ export function createUi(actions) {
   });
   wireFolds();
   // After all the rows are in the sidebar.
-  addHelpButtons([byId('sidebar'), byId('checks')]);
+  addHelpButtons([byId('sidebar'), byId('checks'), byId('drone-export')]);
   scrub.addEventListener('input', () => actions.seek(scrub.valueAsNumber));
   const timeline = buildTimeline(byId('timeline-blocks'), actions);
 
@@ -307,6 +319,9 @@ export function createUi(actions) {
 
   document.addEventListener('keydown', (event) => {
     const target = /** @type {HTMLElement} */ (event.target);
+    // A dialog over the page keeps its keys: Escape closes it, and Space and the arrows work
+    // its controls.
+    if (document.querySelector('dialog[open]')) return;
     // Showtime takes two keys only. The panels are hidden, so no other key has a job.
     if (showtime.isOn()) {
       showtime.wake();
@@ -1286,16 +1301,75 @@ function showMessage(box, message) {
 }
 
 /**
- * Saves text as a file on the user's computer.
+ * Saves data as a file on the user's computer.
  * @param {string} fileName
- * @param {string} text
+ * @param {string | Uint8Array<ArrayBuffer>} data
+ * @param {string} [type] media type
  */
-function download(fileName, text) {
+function download(fileName, data, type = 'application/json') {
   const link = element('a');
-  link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const url = URL.createObjectURL(new Blob([data], { type }));
+  link.href = url;
   link.download = fileName;
   link.click();
-  URL.revokeObjectURL(link.href);
+  // A large file can start to download after the click returns, so the address stays a while.
+  setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME);
+}
+
+// The address of a file to download stays valid this long, milliseconds.
+const DOWNLOAD_URL_LIFETIME = 60_000;
+
+/**
+ * Connects the dialog of the export for drones. The Project menu opens it. The dialog shows
+ * what the file holds and the reasons not to fly the show yet, and its Export button makes the
+ * file.
+ * @param {Actions} actions
+ * @param {HTMLElement} errorBox shows a failed export
+ */
+function wireDroneExport(actions, errorBox) {
+  const dialog = /** @type {HTMLDialogElement} */ (byId('drone-export'));
+  const rate = /** @type {HTMLSelectElement} */ (byId('export-rate'));
+  const summary = byId('export-summary');
+  const warnings = byId('export-warnings');
+  for (const fps of EXPORT_FRAME_RATES) rate.add(new Option(`${fps} per second`, String(fps)));
+  rate.value = String(DEFAULT_EXPORT_FRAME_RATE);
+
+  function show() {
+    const { count, total, problems, lands } = actions.droneExportInfo();
+    const lines = frameTimes(total, Number(rate.value)).length;
+    summary.textContent = `${count} drones · ${clock(total)} · ${lines.toLocaleString('en-US')} lines per drone`;
+    const reasons = [];
+    if (problems > 0) {
+      reasons.push(`The Checks panel lists ${problems} ${problems === 1 ? 'problem' : 'problems'}. Fix them before the show flies.`);
+    }
+    if (!lands) reasons.push('The show does not land: the drones end it in the air.');
+    warnings.replaceChildren(
+      ...reasons.map((text) => {
+        const item = element('li');
+        item.textContent = text;
+        return item;
+      }),
+    );
+    warnings.hidden = reasons.length === 0;
+  }
+
+  rate.addEventListener('change', show);
+  byId('export-drones').addEventListener('click', () => {
+    show();
+    // Escape closes a dialog and keeps its last answer, so the answer starts empty.
+    dialog.returnValue = '';
+    dialog.showModal();
+  });
+  dialog.addEventListener('close', async () => {
+    if (dialog.returnValue !== 'export') return;
+    try {
+      const data = await withNote('Exporting the show for drones…', () => actions.exportForDrones(Number(rate.value)));
+      download(SKYBRUSH_ZIP_NAME, data, 'application/zip');
+      showMessage(errorBox, null);
+    } catch (error) {
+      showMessage(errorBox, `The export failed. ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
 }
 
 /**
