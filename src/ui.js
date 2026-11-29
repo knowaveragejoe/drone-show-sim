@@ -10,7 +10,7 @@ import {
   speedAt,
 } from './plan.js';
 import { DEMOS } from './demos.js';
-import { DEFAULT_EXPORT_FRAME_RATE, EXPORT_FRAME_RATES, SKYBRUSH_ZIP_NAME, frameTimes } from './export.js';
+import { EXPORT_FORMATS, frameTimes } from './export.js';
 import { BUILTIN_SHAPES } from './shapes.js';
 import { VERSION } from './version.js';
 import {
@@ -52,7 +52,7 @@ import {
  * @property {() => void} removeFormation
  * @property {() => void} duplicateFormation puts a copy of the selected formation right after it
  * @property {() => DroneExportInfo} droneExportInfo what the export for drones holds, and the reasons not to fly yet
- * @property {(fps: number) => Promise<Uint8Array<ArrayBuffer>>} exportForDrones makes the Skybrush CSV ZIP file
+ * @property {(format: import('./export.js').ExportFormatKey, rate: number) => Promise<Uint8Array<ArrayBuffer> | string>} exportForDrones makes the file of the export for drones
  * @property {(step: number) => void} moveFormation -1 moves the formation earlier, 1 later
  * @property {(from: number, to: number) => void} moveFormationTo moves a formation to a new place
  * @property {(land: boolean) => void} setLandAtEnd
@@ -1328,16 +1328,30 @@ const DOWNLOAD_URL_LIFETIME = 60_000;
  */
 function wireDroneExport(actions, errorBox) {
   const dialog = /** @type {HTMLDialogElement} */ (byId('drone-export'));
+  const formatList = /** @type {HTMLSelectElement} */ (byId('export-format'));
   const rate = /** @type {HTMLSelectElement} */ (byId('export-rate'));
   const summary = byId('export-summary');
   const warnings = byId('export-warnings');
-  for (const fps of EXPORT_FRAME_RATES) rate.add(new Option(`${fps} per second`, String(fps)));
-  rate.value = String(DEFAULT_EXPORT_FRAME_RATE);
+  for (const [key, { label }] of Object.entries(EXPORT_FORMATS)) formatList.add(new Option(label, key));
+  const format = () => /** @type {import('./export.js').ExportFormatKey} */ (formatList.value);
+
+  /** Shows the frame rates and the text of the format, with its own first frame rate. */
+  function showFormat() {
+    const { rates, rate: first, about, axes } = EXPORT_FORMATS[format()];
+    rate.replaceChildren(...rates.map((fps) => new Option(`${fps} per second`, String(fps))));
+    rate.value = String(first);
+    byId('export-about').textContent = about;
+    byId('export-axes').textContent = axes;
+  }
 
   function show() {
     const { count, total, problems, lands } = actions.droneExportInfo();
-    const lines = frameTimes(total, Number(rate.value)).length;
-    summary.textContent = `${count} drones · ${clock(total)} · ${lines.toLocaleString('en-US')} lines per drone`;
+    const parts = [`${count} drones`, clock(total)];
+    if (format() === 'skybrush-csv') {
+      const lines = frameTimes(total, Number(rate.value)).length;
+      parts.push(`${lines.toLocaleString('en-US')} lines per drone`);
+    }
+    summary.textContent = parts.join(' · ');
     const reasons = [];
     if (problems > 0) {
       reasons.push(`The Checks panel lists ${problems} ${problems === 1 ? 'problem' : 'problems'}. Fix them before the show flies.`);
@@ -1353,7 +1367,12 @@ function wireDroneExport(actions, errorBox) {
     warnings.hidden = reasons.length === 0;
   }
 
+  formatList.addEventListener('change', () => {
+    showFormat();
+    show();
+  });
   rate.addEventListener('change', show);
+  showFormat();
   byId('export-drones').addEventListener('click', () => {
     show();
     // Escape closes a dialog and keeps its last answer, so the answer starts empty.
@@ -1362,9 +1381,10 @@ function wireDroneExport(actions, errorBox) {
   });
   dialog.addEventListener('close', async () => {
     if (dialog.returnValue !== 'export') return;
+    const { fileName, type } = EXPORT_FORMATS[format()];
     try {
-      const data = await withNote('Exporting the show for drones…', () => actions.exportForDrones(Number(rate.value)));
-      download(SKYBRUSH_ZIP_NAME, data, 'application/zip');
+      const data = await withNote('Exporting the show for drones…', () => actions.exportForDrones(format(), Number(rate.value)));
+      download(fileName, data, type);
       showMessage(errorBox, null);
     } catch (error) {
       showMessage(errorBox, `The export failed. ${error instanceof Error ? error.message : String(error)}`);

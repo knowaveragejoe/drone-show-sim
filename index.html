@@ -316,16 +316,20 @@
   <dialog id="drone-export" aria-labelledby="drone-export-title">
     <form method="dialog">
       <h2 id="drone-export-title">Export for drones</h2>
-      <p>A ZIP file with one CSV file per drone, for Skybrush Studio for Blender. Each line gives the time, the position, and the light color of the drone.</p>
       <div class="fields">
-        <div class="field choice" title="How many times each second the file gives the position and the light of each drone. Lights that twinkle, pulse, or strobe need 25 frames per second.">
+        <div class="field choice" title="Skybrush CSV is for Skybrush Studio for Blender, and from there real drones. VVIZ is for Finale 3D, which adds fireworks and music to a drone show.">
+          <label for="export-format">Format</label>
+          <select id="export-format"></select>
+        </div>
+        <div class="field choice" title="How many times each second the file gives the light of each drone. A Skybrush CSV file also gives the position at this rate; a VVIZ file gives it 10 times each second. Lights that twinkle, pulse, or strobe need the highest rate.">
           <label for="export-rate">Frame rate</label>
           <select id="export-rate"></select>
         </div>
       </div>
+      <p id="export-about"></p>
       <p id="export-summary" class="dialog-summary"></p>
       <ul id="export-warnings" class="dialog-warnings" hidden></ul>
-      <p class="dialog-note">x points to the right of the audience, y away from the audience, and z up, in meters. The middle of the takeoff grid is 0, 0, 0.</p>
+      <p id="export-axes" class="dialog-note"></p>
       <div class="dialog-buttons">
         <button type="submit" value="cancel">Cancel</button>
         <button type="submit" value="export" class="primary">Export</button>

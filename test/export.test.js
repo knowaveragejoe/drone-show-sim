@@ -3,14 +3,23 @@ import { test } from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 
 import {
+  EXPORT_FORMATS,
   SKYBRUSH_CSV_HEADER,
+  VVIZ_COLOR_TOLERANCE,
+  VVIZ_POSITION_RATE,
+  VVIZ_POSITION_TOLERANCE,
   crc32,
   droneFileName,
+  exportShow,
   frameTimes,
+  gridTimes,
+  keptSamples,
   meters,
   sampleShow,
+  sampleTimes,
   skybrushCsv,
   skybrushCsvZip,
+  vvizShow,
   zipArchive,
   zipEntry,
 } from '../src/export.js';
@@ -151,4 +160,113 @@ test('the Skybrush CSV export holds one CSV file per drone and nothing else', as
   );
   const samples = sampleShow(plan, 4);
   assert.equal(files[7].text, skybrushCsv(samples, 7));
+});
+
+test('each export format starts with one of its own frame rates', () => {
+  for (const { rates, rate } of Object.values(EXPORT_FORMATS)) assert.ok(rates.includes(rate));
+});
+
+test('the grid of a VVIZ file reaches the end of the show', () => {
+  assert.deepEqual(gridTimes(1, 4), [0, 250, 500, 750, 1000]);
+  assert.deepEqual(gridTimes(1.1, 4), [0, 250, 500, 750, 1000, 1250]);
+  assert.deepEqual(gridTimes(0.5, 10), [0, 100, 200, 300, 400, 500]);
+});
+
+test('the kept samples leave out a straight run and keep each corner', () => {
+  const times = Array.from({ length: 11 }, (_, i) => i * 100);
+  const line = (/** @type {number} */ i) => 2 * i;
+  assert.deepEqual(keptSamples(times, 1, line, 0.01), [0, 10]);
+  const corner = (/** @type {number} */ i) => (i <= 4 ? i : 4 - (i - 4));
+  assert.deepEqual(keptSamples(times, 1, corner, 0.01), [0, 4, 10]);
+  const still = () => 7;
+  assert.deepEqual(keptSamples(times, 1, still, 0), [0, 10]);
+  assert.deepEqual(keptSamples([0], 1, still, 0), [0]);
+  // Noise: every sample that stays out is within the tolerance of the line between the kept ones.
+  let seed = 3;
+  const noise = times.map(() => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 3);
+  const kept = keptSamples(times, 1, (i) => noise[i], 0.5);
+  for (let k = 1; k < kept.length; k++) {
+    const [from, to] = [kept[k - 1], kept[k]];
+    for (let i = from + 1; i < to; i++) {
+      const line = noise[from] + ((noise[to] - noise[from]) * (i - from)) / (to - from);
+      assert.ok(Math.abs(line - noise[i]) <= 0.5 + 1e-9);
+    }
+  }
+});
+
+/**
+ * Reads a value at a time from samples that a reader joins with straight lines.
+ * @param {number[]} times seconds
+ * @param {number[][]} values
+ * @param {number} time seconds
+ */
+function lineAt(times, values, time) {
+  let i = 0;
+  while (i < times.length - 2 && times[i + 1] <= time) i++;
+  if (time >= times[times.length - 1]) return values[values.length - 1];
+  const share = (time - times[i]) / (times[i + 1] - times[i]);
+  return values[i].map((value, axis) => value + (values[i + 1][axis] - value) * share);
+}
+
+test('a VVIZ file gives each move and each light within its tolerances, by the rules of the format', () => {
+  const colorRate = 20;
+  const show = vvizShow(plan, colorRate);
+  assert.equal(show.version, '1.0');
+  assert.equal(show.defaultPositionRate, VVIZ_POSITION_RATE);
+  assert.equal(show.defaultColorRate, colorRate);
+  assert.deepEqual(
+    show.performances.map(({ id }) => id),
+    Array.from({ length: plan.count }, (_, drone) => drone),
+  );
+  const moves = sampleTimes(plan, gridTimes(plan.total, VVIZ_POSITION_RATE));
+  const lights = sampleTimes(plan, gridTimes(plan.total, colorRate));
+  for (const drone of [0, 41, plan.count - 1]) {
+    const { agentDescription, payloadDescription } = show.performances[drone];
+    // The home is the position at the start. Each sample adds its time step and its move.
+    let time = 0;
+    let at = [agentDescription.homeX, agentDescription.homeY, agentDescription.homeZ];
+    const times = [time];
+    const places = [at];
+    for (const { dx, dy, dz, dt } of agentDescription.agentTraversal) {
+      time += dt ?? 1 / VVIZ_POSITION_RATE;
+      at = [at[0] + dx, at[1] + dy, at[2] + dz];
+      times.push(time);
+      places.push(at);
+    }
+    moves.times.forEach((ms, frame) => {
+      const i = (frame * plan.count + drone) * 3;
+      // VVIZ axes: X to the right of the audience, Y up, Z away from the audience.
+      const expected = [moves.positions[i], moves.positions[i + 2], moves.positions[i + 1]];
+      const error = Math.hypot(...lineAt(times, places, ms / 1000).map((value, axis) => value - expected[axis]));
+      assert.ok(error <= VVIZ_POSITION_TOLERANCE + 0.009, `drone ${drone} at ${ms} ms: ${error} m`);
+    });
+    // The first light action is the color at the start. Each one after it adds its frames.
+    const [light] = payloadDescription;
+    assert.equal(light.type, 'Light');
+    let clock = 0;
+    const colorTimes = [];
+    const colors = [];
+    light.payloadActions.forEach(({ r, g, b, frames }, k) => {
+      if (k > 0) clock += (frames ?? 1) / colorRate;
+      for (const value of [r, g, b]) assert.ok(Number.isInteger(value) && value >= 0 && value <= 255);
+      colorTimes.push(clock);
+      colors.push([r, g, b]);
+    });
+    lights.times.forEach((ms, frame) => {
+      const i = (frame * plan.count + drone) * 3;
+      lineAt(colorTimes, colors, ms / 1000).forEach((value, channel) => {
+        assert.ok(Math.abs(value - lights.colors[i + channel]) <= VVIZ_COLOR_TOLERANCE + 1e-9);
+      });
+    });
+    // A steady light needs few actions.
+    assert.ok(light.payloadActions.length < lights.times.length / 4);
+  }
+});
+
+test('the export gives a ZIP file for Skybrush CSV and JSON text for VVIZ', async () => {
+  const zip = await exportShow(plan, 'skybrush-csv', 4, new Date(2026, 10, 29));
+  assert.ok(zip instanceof Uint8Array);
+  const text = await exportShow(plan, 'vviz', 10, new Date(2026, 10, 29));
+  assert.equal(typeof text, 'string');
+  assert.equal(JSON.parse(/** @type {string} */ (text)).defaultColorRate, 10);
 });

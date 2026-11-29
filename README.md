@@ -100,6 +100,8 @@ Project → Export for drones… saves `show-skybrush-csv.zip`: one CSV file per
 2. In Blender with Skybrush Studio, import the ZIP file with "Import Skybrush zipped CSV". Each file becomes one drone.
 3. From Skybrush Studio, make the compiled show file (`.skyc`), and fly it with Skybrush Live.
 
+The dialog can also save `show.vviz`, the VVIZ format of Finale 3D. Finale 3D imports it with File > Import > Import drone show, to add fireworks and music to the show, or to make a video. The file gives the position of each drone 10 times each second and its light at the frame rate (4, 10, or 20), and it leaves out the samples that a straight line between the others gives. In a VVIZ file, Y is up and Z points away from the audience.
+
 The axes are the axes of the simulator: x to the right of the audience, y away from the audience, z up, and the middle of the takeoff grid at 0, 0, 0. Set the place and the heading of the show in the flight software.
 
 The simulator does not model wind, GPS error, or batteries. Check the show in the flight software, and follow the rules for drone flights where you fly.

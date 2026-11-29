@@ -20,7 +20,7 @@ import {
   viewProjection,
 } from './camera.js';
 import { createAutosave } from './autosave.js';
-import { skybrushCsvZip } from './export.js';
+import { exportShow } from './export.js';
 import { createHistory } from './history.js';
 import { projectToScreen } from './mat4.js';
 import {
@@ -416,8 +416,8 @@ function start() {
     droneExportInfo() {
       return { count: plan.count, total: plan.total, problems: findProblems(state, plan).length, lands: state.landAtEnd };
     },
-    exportForDrones(fps) {
-      return skybrushCsvZip(plan, fps, new Date());
+    exportForDrones(format, rate) {
+      return exportShow(plan, format, rate, new Date());
     },
     projectText() {
       return serializeProject(state);

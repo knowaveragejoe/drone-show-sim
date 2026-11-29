@@ -1009,9 +1009,16 @@ It shows a message and changes nothing when a check fails.
 
 ## Export for drones
 
-The Project menu item Export for drones saves the show for the software that flies real drones.
-The format is the Skybrush CSV format: a ZIP file with one CSV file per drone.
-Skybrush Studio for Blender imports it, and from it makes the compiled show file (`.skyc`) that Skybrush Live flies.
+The Project menu item Export for drones saves the show for the software that flies or shows real drones. A dialog chooses one of two formats and a frame rate.
+
+| Format | File | For |
+|---|---|---|
+| Skybrush CSV | `show-skybrush-csv.zip` | Skybrush Studio for Blender imports it, and from it makes the compiled show file (`.skyc`) that Skybrush Live flies. |
+| Finale 3D VVIZ | `show.vviz` | Finale 3D imports it, to add fireworks and music to the drone show, or to make a video. |
+
+Both formats sample the same light: the color of the drone times its brightness, as the 3D view draws it, at most full brightness. A dark drone gives 0, 0, 0. The flash of a starburst and the spark of a dissolve give full brightness.
+
+### Skybrush CSV
 
 | Part | Content |
 |---|---|
@@ -1021,12 +1028,31 @@ Skybrush Studio for Blender imports it, and from it makes the compiled show file
 | Other lines | One per frame: the time in whole milliseconds, x, y, and z in meters with two decimals, and red, green, and blue from 0 to 255. |
 | Axes | The axes of the simulator: x to the right of the audience, y away from the audience, z up. The middle of the takeoff grid is 0, 0, 0. |
 | Frames | One each 1 ÷ frame rate seconds from 0, and one at the end of the show when the last frame comes before it. The frame rate is 4, 10 (the default), or 25 per second. |
-| Light | The color of the drone times its brightness, as the 3D view draws it, at most full brightness. A dark drone gives 0, 0, 0. The flash of a starburst and the spark of a dissolve give full brightness. |
 
 The rules of the importer come from its source: the `parse_compressed_csv_zip` function of Skybrush Studio for Blender. It sorts the files by name with numbers in order, skips a first line that starts with `Time [msec]` or `Time_msec`, reads the time and the position as numbers with decimals, and reads the color as whole numbers.
 
-The dialog shows the number of drones, the length of the show, and the number of lines per drone at the chosen frame rate. It warns when the Checks panel lists problems, and when the show does not land. It still exports, because the show can go on in the other software.
 A large show takes some seconds: 1,000 drones at 25 frames per second give 3.6 million lines, about 30 MB in the ZIP file. The export compresses 32 files at the same time.
+
+### Finale 3D VVIZ
+
+The VVIZ format is a JSON file that Finale 3D publishes ("Drone show file format specification (vviz)" on finale3d.com). The export follows that page and its two example files from Verge Aero.
+
+| Part | Content |
+|---|---|
+| Top | `version` "1.0", `performanceName`, `defaultPositionRate` 10, `defaultColorRate` the frame rate, `timeOffsetSecs` 0, and `performances`. |
+| Performance | One per drone. `id` is 0 for the first drone of the drone list, as in the example files. |
+| Move | `homeX`, `homeY`, `homeZ`: the position at the start. Then `agentTraversal`: each sample holds `dx`, `dy`, `dz`, the change from the sample before in meters, and `dt` in seconds when the step is more than 1 ÷ 10 s. The reader joins the samples with straight lines. |
+| Light | One payload of type `Light`. Its `payloadActions` hold `r`, `g`, `b` from 0 to 255. The first one is the color at the start. Each one after it holds `frames` when the step is more than one frame of the color rate. |
+| Axes | As VVIZ defines them: X to the right of the audience, Y up, Z away from the audience. So VVIZ X, Y, Z are the x, z, y of the simulator. The middle of the takeoff grid is 0, 0, 0. |
+| Rates | Positions 10 times each second, and the light at 4, 10, or 20 (the default) times each second. Finale 3D recommends 4 to 10 for positions and 4 to 20 for colors. |
+
+A straight move or a steady color needs no samples between its ends. The export keeps a sample only when a straight line from the last kept sample cannot pass within the tolerance of every sample between them: 2 cm for a position, and 1 of 255 for each color channel. The test is the swinging door test: from the last kept sample, a range of slopes stays open while each new sample is within the tolerance, so each sample costs constant work. Each change of position counts from the rounded position of the sample before, so the rounding does not add up.
+
+The default show keeps 12 percent of its position samples and 6 percent of its color samples: 1 MB. The works keeps 20 percent of each: 28 MB. A check that decodes the file by the rules of the format finds each position within 2.5 cm and each color within 1 of the samples. The most color samples in one minute of one drone is 607, under the 1,088 that Finale 3D keeps.
+
+### The dialog
+
+The dialog shows the number of drones and the length of the show, and for Skybrush CSV the number of lines per drone at the chosen frame rate. Each format has its own frame rates, its own line about the file, and its own axes. The dialog warns when the Checks panel lists problems, and when the show does not land. It still exports, because the show can go on in the other software.
 
 ## Code layout
 
@@ -1059,7 +1085,7 @@ src/
   assign.js       assignment solver (Jonker-Volgenant algorithm)
   motion.js       takeoff grid, trapezoid timing, closest approach, turn and swing profiles, pose rotation
   mat4.js         matrix helpers for the camera
-  export.js       export for drones: samples the show, writes the Skybrush CSV files and the ZIP file
+  export.js       export for drones: samples the show, writes the Skybrush CSV files and the ZIP file, or the VVIZ file
   camera.js       orbit camera, the frame of a show, the audience seat shot, the views of the View menu and the flight to them, and mouse and touch input
   demos.js        the list of demo shows
   renderer.js     WebGL2 shaders, buffers, and draw calls: scenery, lines, and lights
@@ -1102,7 +1128,7 @@ No `npm install` is necessary.
 | `scenery.js` | The crowd: its size, its area, the spacing of the people, the clear space at the seat, heights, phones, a denser front. The audience area: every person and the seat inside it, with 2 m of room inside the barrier, and its front edge toward the show. The stars: unit directions above 4°, a few bright ones. Both are the same each time. |
 | `demos.test.js` | Each demo has a name, a line, and a relative URL of a file in `demos/`. The list and the folder match. Each demo loads like an imported project file and passes every check. |
 | `page.test.js` | The module preload list equals the modules that the page imports. Every link that the page loads is relative and is a file. The link preview picture is on the site and has the size that its tags give. The version is the last milestone that is done. The script and the style sheet use the same width for the phone layout, and the style sheet has each height of the sheet. Each explanation in the sidebar is on its row, not on its control. Each readout of the Checks panel has an explanation. |
-| `export.js` | The frame times at each frame rate, with the end of the show as the last frame. Each sample against the position and the light of the planner, the start and the end on the ground. Coordinates with centimeters and no minus sign at zero. The CSV file: the header and the form of each line. The CRC-32 check value. A ZIP file read back field by field: names in UTF-8, the CRC of each file, deflate, the date and the time. The export holds one file per drone and no other file. |
+| `export.js` | Each format starts with one of its own frame rates. The grid of a VVIZ file reaches the end of the show. The kept samples leave out a straight run, keep each corner, leave out a steady value, and keep noise within the tolerance. A VVIZ file read back by the rules of the format: each position within its tolerance with the VVIZ axes, each color within 1, ids from 0, and few light actions for a steady light. The export gives a ZIP file for Skybrush CSV and JSON text for VVIZ. The frame times at each frame rate, with the end of the show as the last frame. Each sample against the position and the light of the planner, the start and the end on the ground. Coordinates with centimeters and no minus sign at zero. The CSV file: the header and the form of each line. The CRC-32 check value. A ZIP file read back field by field: names in UTF-8, the CRC of each file, deflate, the date and the time. The export holds one file per drone and no other file. |
 | `autosave.js` | A saved project loads again, one save for many quick changes, the delay, no storage, saved text that is not valid, a failed save. Pairings go through storage unchanged, and a later planner that starts from them gives the same plan. Pairings that are broken are dropped or repaired. |
 | `state.js` | A duplicate: a copy of the formation right after it, with the others the same. A move: the formation at its new place, the others in their order. Export then import gives the same state. Import rejects bad files. Version 1 files load. A file with no spread setting gets the spread. A file with no vertical spacing has one spacing, and a file with no hover height flies straight from the grid. A file with no color pattern gets one solid color. Drawing colors need an SVG drawing. A file with no flight lights keeps the lights on. A file with only the name of the effect and a dark level beside it keeps both. Flight lights with some settings get the fallbacks of the others. Export then import keeps the flight lights. Import rejects a bad effect, a bad choice (also a pulse style), a bad color, and a number out of range. |
 | `plan.js` | Problems: the kind and the step of each problem, with the same words as the list of words. A click on a problem: the closest pair of a flight at the moment of its closest approach, the closest pair of a formation, the drones below the ground and the lowest one, the drones outside the flight volume, the start of the hold for a motion; the takeoff, the hover layer, and a spread with the drones outside, and only those. The span of a preview, with its limits at the start and the end of the show. Previous and next: each hold in turn and then the end, the start of the current hold, the hold before from just after a start, the start and the end of the show, a jump from a transition. One formation: targets, even spacing on a curve and on a surface, timeline, checks. Storyboard: one step per formation, no jump between steps, each stop holds every target one time, the closest approach bound, stored results equal fresh results. Hold motion: the end pose of a turn, the turn speed and acceleration, a turn that is too fast, a turn that leaves the flight volume, the route of a drone. Forward and sideways tilt, a sway that ends where it started, a rock below the ground and out of the volume, swings too fast for each limit, patterns that stay on a tilted formation, all motions together. Light chase: the head and the tail of a band, the direction, the repeat time, the fades, the path of each pattern, a path that follows the drones and ignores the yaw. Flight lights: the fade in and out of an effect over the fade time and its share in a short flight, a dark flight that leaves and arrives lit, the dark level and the fade time, the colors that still blend, the landing lights. The hash: it repeats, and it spreads evenly. The six colors of the rainbow. A twinkle in its slot, and the number of twinkles per second at a slow, a middle, and a fast rate. A glimmer over the dark level, whiter at a twinkle, red with a red spark color, the same at the same time, more lit drones at a faster rate. A starburst: the ripple from the middle as the audience sees it, the ring of the flash halfway out, the outer drones not yet reached, the peak, the embers that go dark, the arrival. An inward starburst: the reversed ripple, the outer drones first and in the spark color, longer embers that glow longer. The place of a drone for each band direction. A color wave in four directions: each color against the hue of its place, many hues at once, whole spokes, the old colors at the start and the new ones at the end. A color wave all together: one hue for the fleet, a cycle at the band speed. Bands: the drone colors, each brightness against the phase of its place, about the band width of the drones lit, the whole fleet together. A pulse: the breath, the two beats and the rest of a heartbeat, a strobe flash in the spark color for the whole fleet at the pulse rate. A dissolve: the moments in the middle of the transition, the old or the new color away from a spark, the spark at a moment, the old colors at the start and the new ones at the end. A speed glow: each brightness against the speed of the drone. Hover layer and rows: a straight lift-off in rows with the row delays, the first row higher halfway, a drone that waits at rest, a touchdown in rows onto the grid, the grid spacing in both legs (checked over time), a takeoff to a large formation that fits only with the hover layer, a hover layer outside the flight volume. Spread: the even factor between two formations, the bisection of a takeoff and a landing, no candidate that fails a check, a crossing within 3% of the minimum spacing, the room of a stop in the flight volume, spreads that fit their room, a spread that fits winning over a faster one that leaves the volume, the spread factors of the bound for each kind of stop, the largest spread, the spread point and the volume floor and top, one leg for a safe flight, the minimum spacing in every leg (checked against a full search), legs that join, speed limits, the color blend in the cross, the route corners, no spread when it does not make the flight safe, a spread outside the flight volume. Colors: a solid formation, each gradient against its path (with a yaw), an outward gradient on a sphere, drawing colors at full brightness and the formation color for an outline with no color, the blend of each drone in a transition and through a spread, the colors of the landing. |
@@ -1198,6 +1224,7 @@ Claude checks each milestone before the next one starts. Each milestone is one o
 | 37 | Checks help and CI upkeep | On a touch screen, each readout of the Checks panel has a help button. The deploy runs in a job of its own, after a package job. Dependabot keeps the actions of the workflow up to date. | Done |
 | 38 | Audience area | A faint pale barrier on the field marks the audience area, and its grass is a little lighter. The barrier stays at least one pixel wide, so the area shows from every distance. | Done |
 | 39 | Export for drones | The Project menu exports the show as Skybrush CSV files in a ZIP file, for Skybrush Studio for Blender and from there real drones. A dialog sets the frame rate and warns about problems and a show that does not land. | Done |
+| 40 | VVIZ export | Export for drones can also save a VVIZ file for Finale 3D. It gives positions 10 times each second and lights at the frame rate, and it leaves out the samples that a straight line between kept samples gives within 2 cm and 1 of 255. | Done |
 
 ## Known limits
 
@@ -1243,7 +1270,7 @@ Claude checks each milestone before the next one starts. Each milestone is one o
 - In a short hold the turn does not reach its turn rate. No readout shows the rate that it reaches.
 - A drag of a storyboard row does not scroll the list. When the storyboard is taller than the screen, the Earlier and Later buttons move a formation past the rows that are out of view.
 - The export for drones holds the position and the light at fixed frames, and the drone software makes the flight between them. A light that changes faster than half the frame rate, such as a fast strobe, can fall between two frames. The export has no yaw and no pyro.
-- The export for drones has only the Skybrush CSV format.
+- The VVIZ export has no pyro payloads and no heading. The VVIZ page does not say if the first light action is at the start or one frame later. The export puts it at the start, as the example files suggest.
 - A turn moves the end pose of a formation. The transition after it then needs a new assignment, which at 1,000 drones costs the same pause as other changes.
 
 ## Future features
@@ -1253,7 +1280,6 @@ Claude checks each milestone before the next one starts. Each milestone is one o
 - Filled SVG areas: drones spread over the inside of a filled shape, not only on its outline.
 - Edge placement.
 - Gradients with more than two colors.
-- Export to the VVIZ format of Finale 3D, next to the Skybrush CSV export.
 
 ## Out of scope
 

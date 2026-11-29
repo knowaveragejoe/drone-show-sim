@@ -2,4 +2,4 @@
 // the date of that milestone. The commit that finishes a milestone updates both. A test checks
 // that the number matches SPEC.md.
 
-export const VERSION = { milestone: 39, date: '2026-11-29' };
+export const VERSION = { milestone: 40, date: '2026-11-29' };

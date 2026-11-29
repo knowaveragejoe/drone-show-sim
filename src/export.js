@@ -1,15 +1,60 @@
-// Export of a show for the software that flies real drones. The first format is the Skybrush
-// CSV format: a ZIP file with one CSV file per drone. Skybrush Studio for Blender imports it,
-// and makes the compiled show file that Skybrush Live flies. This module is pure: no DOM.
+// Export of a show for the software that flies or shows real drones, in two formats:
+// - Skybrush CSV: a ZIP file with one CSV file per drone. Skybrush Studio for Blender imports
+//   it, and makes the compiled show file that Skybrush Live flies.
+// - VVIZ: one JSON file, the interchange format of Finale 3D, which adds fireworks and music.
+// This module is pure: no DOM.
 
 import { lightsAt, positionsAt } from './plan.js';
 
-/** The frame rates that the export offers, frames per second. */
-export const EXPORT_FRAME_RATES = [4, 10, 25];
-export const DEFAULT_EXPORT_FRAME_RATE = 10;
+/**
+ * A format of the export for drones.
+ * @typedef {object} ExportFormat
+ * @property {string} label the name in the dialog
+ * @property {string} fileName the name of the file that the export saves
+ * @property {string} type the media type of the file
+ * @property {number[]} rates the frame rates that the dialog offers, frames per second
+ * @property {number} rate the frame rate that the dialog starts with
+ * @property {string} about what the file holds, for the dialog
+ * @property {string} axes the axes of the file, for the dialog
+ */
 
-/** The name of the file that the export for drones saves. */
-export const SKYBRUSH_ZIP_NAME = 'show-skybrush-csv.zip';
+/** @typedef {'skybrush-csv' | 'vviz'} ExportFormatKey */
+
+/** @type {Record<ExportFormatKey, ExportFormat>} */
+export const EXPORT_FORMATS = {
+  'skybrush-csv': {
+    label: 'Skybrush CSV (.zip)',
+    fileName: 'show-skybrush-csv.zip',
+    type: 'application/zip',
+    rates: [4, 10, 25],
+    rate: 10,
+    about:
+      'A ZIP file with one CSV file per drone, for Skybrush Studio for Blender. Each line gives the time, the position, and the light color of the drone.',
+    axes: 'x points to the right of the audience, y away from the audience, and z up, in meters. The middle of the takeoff grid is 0, 0, 0.',
+  },
+  vviz: {
+    label: 'Finale 3D VVIZ (.vviz)',
+    fileName: 'show.vviz',
+    type: 'application/json',
+    rates: [4, 10, 20],
+    rate: 20,
+    about:
+      'A VVIZ file for Finale 3D, which adds fireworks and music to a drone show. It gives the position of each drone 10 times each second, and its light at the frame rate. A straight move or a steady color takes one sample.',
+    axes: 'As VVIZ defines them: X points to the right of the audience, Y up, and Z away from the audience, in meters. The middle of the takeoff grid is 0, 0, 0.',
+  },
+};
+
+/**
+ * Makes the file of an export for drones.
+ * @param {import('./plan.js').Plan} plan
+ * @param {ExportFormatKey} format
+ * @param {number} rate frames per second
+ * @param {Date} date the time of the files in a ZIP file
+ * @returns {Promise<Uint8Array<ArrayBuffer> | string>}
+ */
+export async function exportShow(plan, format, rate, date) {
+  return format === 'vviz' ? JSON.stringify(vvizShow(plan, rate)) : skybrushCsvZip(plan, rate, date);
+}
 
 /** The first line of each Skybrush CSV file. The Skybrush importer skips it. */
 export const SKYBRUSH_CSV_HEADER = 'Time [msec],x [m],y [m],z [m],Red,Green,Blue';
@@ -51,16 +96,26 @@ export function frameTimes(total, fps) {
  * @returns {ShowSamples}
  */
 export function sampleShow(plan, fps) {
+  return sampleTimes(plan, frameTimes(plan.total, fps));
+}
+
+/**
+ * Samples the show at given times. A time after the end of the show gives the end.
+ * @param {import('./plan.js').Plan} plan
+ * @param {number[]} times milliseconds from the start of the show
+ * @returns {ShowSamples}
+ */
+export function sampleTimes(plan, times) {
   const { count } = plan;
-  const times = frameTimes(plan.total, fps);
   const positions = new Float32Array(times.length * count * 3);
   const colors = new Uint8Array(times.length * count * 3);
   const position = new Float32Array(count * 3);
   const color = new Float32Array(count * 3);
   const brightness = new Float32Array(count);
   times.forEach((time, frame) => {
-    positionsAt(plan, time / 1000, position);
-    lightsAt(plan, time / 1000, position, color, brightness);
+    const seconds = Math.min(time / 1000, plan.total);
+    positionsAt(plan, seconds, position);
+    lightsAt(plan, seconds, position, color, brightness);
     positions.set(position, frame * count * 3);
     for (let i = 0; i < count * 3; i++) {
       const value = color[i] * brightness[Math.floor(i / 3)];
@@ -139,6 +194,163 @@ export async function skybrushCsvZip(plan, fps, date) {
 
 // The number of files that the export compresses at the same time.
 const ZIP_BATCH = 32;
+
+// VVIZ -------------------------------------------------------------------------------------
+
+/** A VVIZ file gives the position of each drone this many times each second, as Finale 3D recommends at most. */
+export const VVIZ_POSITION_RATE = 10;
+// A position that the file leaves out is at most this far from the straight line that the
+// reader draws between two samples, meters.
+export const VVIZ_POSITION_TOLERANCE = 0.02;
+// A light color that the file leaves out differs by at most this much in each channel, of 255.
+export const VVIZ_COLOR_TOLERANCE = 1;
+
+/**
+ * Times on a fixed grid from the start of the show to its end or the first grid time after it.
+ * A VVIZ sample with no time step comes one grid step after the one before it.
+ * @param {number} total length of the show, seconds
+ * @param {number} rate samples per second
+ * @returns {number[]} milliseconds
+ */
+export function gridTimes(total, rate) {
+  const last = Math.ceil(total * rate - 1e-9);
+  return Array.from({ length: last + 1 }, (_, step) => Math.round((step * 1000) / rate));
+}
+
+/**
+ * Picks the samples that a reader needs when it draws straight lines between them: the first,
+ * the last, and as few as possible between them. A sample stays out only when the straight
+ * line between the two kept samples around it passes within `tolerance` of it, in each
+ * dimension. The test is the swinging door test: from the last kept sample, a range of slopes
+ * stays open while each sample after it is within the tolerance, so each sample costs constant
+ * work.
+ * @param {number[]} times milliseconds, increasing
+ * @param {number} dimensions number of values per sample
+ * @param {(index: number, dimension: number) => number} value
+ * @param {number} tolerance largest distance from the line in each dimension
+ * @returns {number[]} indices of the samples to keep, increasing
+ */
+export function keptSamples(times, dimensions, value, tolerance) {
+  const kept = [0];
+  if (times.length < 2) return kept;
+  const low = new Float64Array(dimensions);
+  const high = new Float64Array(dimensions);
+  low.fill(-Infinity);
+  high.fill(Infinity);
+  let anchor = 0;
+  for (let index = 1; index < times.length; index++) {
+    // Does the line from the anchor to this sample pass every sample between them?
+    const span = times[index] - times[anchor];
+    let fits = true;
+    for (let dimension = 0; dimension < dimensions && fits; dimension++) {
+      const slope = (value(index, dimension) - value(anchor, dimension)) / span;
+      fits = slope >= low[dimension] && slope <= high[dimension];
+    }
+    if (!fits) {
+      // The sample before this one ends the line, and starts the next one.
+      anchor = index - 1;
+      kept.push(anchor);
+      low.fill(-Infinity);
+      high.fill(Infinity);
+    }
+    // This sample now lies between the anchor and the next end, so it narrows the slopes.
+    const gap = times[index] - times[anchor];
+    for (let dimension = 0; dimension < dimensions; dimension++) {
+      const rise = value(index, dimension) - value(anchor, dimension);
+      low[dimension] = Math.max(low[dimension], (rise - tolerance) / gap);
+      high[dimension] = Math.min(high[dimension], (rise + tolerance) / gap);
+    }
+  }
+  if (kept[kept.length - 1] !== times.length - 1) kept.push(times.length - 1);
+  return kept;
+}
+
+/**
+ * A number in meters rounded to centimeters, for a VVIZ file.
+ * @param {number} value
+ */
+function centimeters(value) {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * The move of one drone in a VVIZ file: its home, which is its position at the start, and then
+ * the change of its position from each sample to the next. A sample has a time step `dt` in
+ * seconds only when the step is more than one grid step. Each change counts from the rounded
+ * position of the sample before, so the rounding does not add up over the show.
+ * @param {ShowSamples} samples on the grid of the position rate
+ * @param {number} drone index
+ */
+function vvizMove(samples, drone) {
+  const { count, times, positions } = samples;
+  // VVIZ axes: X to the right of the audience, Y up, Z away from the audience.
+  /** @param {number} frame @param {number} axis */
+  const value = (frame, axis) => positions[(frame * count + drone) * 3 + [0, 2, 1][axis]];
+  // A tolerance in each axis that keeps the distance within the position tolerance.
+  const kept = keptSamples(times, 3, value, VVIZ_POSITION_TOLERANCE / Math.sqrt(3));
+  const home = [0, 1, 2].map((axis) => centimeters(value(0, axis)));
+  const at = [...home];
+  const traversal = [];
+  for (let k = 1; k < kept.length; k++) {
+    const [from, to] = [kept[k - 1], kept[k]];
+    const [dx, dy, dz] = [0, 1, 2].map((axis) => centimeters(centimeters(value(to, axis)) - at[axis]));
+    /** @type {{dx: number, dy: number, dz: number, dt?: number}} */
+    const sample = { dx, dy, dz };
+    if (to - from > 1) sample.dt = (times[to] - times[from]) / 1000;
+    traversal.push(sample);
+    at[0] += dx;
+    at[1] += dy;
+    at[2] += dz;
+  }
+  return { homeX: home[0], homeY: home[1], homeZ: home[2], agentTraversal: traversal };
+}
+
+/**
+ * The light of one drone in a VVIZ file: its color at the start, and then its color at each
+ * sample. A sample has a step `frames` only when the step is more than one frame of the color
+ * rate.
+ * @param {ShowSamples} samples on the grid of the color rate
+ * @param {number} drone index
+ */
+function vvizLight(samples, drone) {
+  const { count, times, colors } = samples;
+  /** @param {number} frame @param {number} channel */
+  const value = (frame, channel) => colors[(frame * count + drone) * 3 + channel];
+  const kept = keptSamples(times, 3, value, VVIZ_COLOR_TOLERANCE);
+  return kept.map((frame, k) => {
+    /** @type {{r: number, g: number, b: number, frames?: number}} */
+    const action = { r: value(frame, 0), g: value(frame, 1), b: value(frame, 2) };
+    if (k > 0 && frame - kept[k - 1] > 1) action.frames = frame - kept[k - 1];
+    return action;
+  });
+}
+
+/**
+ * The VVIZ form of a show: one performance per drone, with its move and its light. The ids
+ * start at 0, as in the example files of the format.
+ * @param {import('./plan.js').Plan} plan
+ * @param {number} colorRate light samples per second
+ */
+export function vvizShow(plan, colorRate) {
+  const moves = sampleTimes(plan, gridTimes(plan.total, VVIZ_POSITION_RATE));
+  const lights = sampleTimes(plan, gridTimes(plan.total, colorRate));
+  const performances = [];
+  for (let drone = 0; drone < plan.count; drone++) {
+    performances.push({
+      id: drone,
+      agentDescription: vvizMove(moves, drone),
+      payloadDescription: [{ id: 0, type: 'Light', payloadActions: vvizLight(lights, drone) }],
+    });
+  }
+  return {
+    version: '1.0',
+    performanceName: 'Drone show simulator',
+    defaultPositionRate: VVIZ_POSITION_RATE,
+    defaultColorRate: colorRate,
+    timeOffsetSecs: 0,
+    performances,
+  };
+}
 
 // A ZIP file -------------------------------------------------------------------------------
 
