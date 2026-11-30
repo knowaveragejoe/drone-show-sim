@@ -1096,6 +1096,7 @@ test/
   *.test.js       unit tests
 tools/
   smoke.js        headless browser smoke test
+  serve.js        a local web server that a check starts and closes: the smoke test and screenshot scripts use it
 ```
 
 `state.js`, `plan.js`, `rng.js`, `shapes.js`, `obj.js`, `svg.js`, `sample.js`, `assign.js`, `motion.js`, `demos.js`, `scenery.js`, and `export.js` are pure.
@@ -1138,7 +1139,8 @@ It serves the folder, opens the page in headless Chrome or Chromium, and reads a
 The page sets `data-smoke="ok"` on the `<html>` element after the first frame.
 It sets `data-smoke="error"` on an uncaught error or a WebGL failure.
 
-The smoke test uses the `--dump-dom` flag of Chrome, so it needs no npm package.
+The smoke test serves the page with `tools/serve.js`: a Node server on a free port that the test closes when it ends, also after a failure. Screenshot scripts use the same server, so no server stays running after a check.
+The smoke test uses the `--dump-dom` flag of Chrome, so it needs no npm package. It also turns off the update checks and other background calls of Chrome, because the test needs no network but the page.
 It also sets `--virtual-time-budget`. Without that flag, Chrome prints the page before the first frame.
 The `CHROME_PATH` environment variable selects the browser binary.
 

@@ -38,6 +38,7 @@ Status: the simulator plays a storyboard of several formations. A formation can 
   1. Run the unit tests after each change to a math module, and the type check after each change to `src/`.
   2. Run the smoke test after each change to the page.
   3. Take a headless browser screenshot only when a change needs a visual check. Do not use the browser for every small change. Keep screenshot scripts out of the repository.
+- A check stops everything that it starts. A screenshot script serves the page with `serveSite()` from `tools/serve.js`, as the smoke test does, and closes the server and the browser in a `finally` block. Do not start a server in the background for checks: `python -m http.server` runs until something stops it, and a background job that nobody stops runs until the time limit of the session.
 - In the cloud container, Chromium is at `/opt/pw-browsers/chromium` and Playwright is installed globally. WebGL2 runs there through software rendering.
 - For a change to the layout, check a phone and a tablet too: Playwright device emulation (`iPhone 13`, `iPhone 13 landscape`, `iPad Mini`) and touch events through `Input.dispatchTouchEvent`. The page must not be wider than the screen.
 - Work in milestones. Commit and push after each one.
