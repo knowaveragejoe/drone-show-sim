@@ -1664,11 +1664,16 @@ test('the landing has flight lights of its own', () => {
   assert.ok(plan.steps.slice(0, -1).every((step) => step.lights.effect === 'blend'));
 });
 
+// One planner for the plans of the flight lights. Flight lights change no target and no
+// assignment, so it plans each one from its stored results, and those give the same plan as
+// a new planner (a test above checks this).
+const effectPlanner = createPlanner();
+
 /** The default show with flight lights in the flight to the heart, formation 2. */
 function effectPlan(changes) {
   const state = defaultState();
   state.formations[1] = { ...state.formations[1], flightLights: flightLights(changes) };
-  return createPlanner()(state);
+  return effectPlanner(state);
 }
 
 /** True when two lists of numbers are equal within a tolerance. */

@@ -72,27 +72,26 @@ float noise(vec2 p) {
 }
 
 // Height of the hills in a direction from the show, meters.
+// The sum of the base height and the four waves is the highest a hill can be.
+const float HILL_TOP = 80.0 + 45.0 + 30.0 + 14.0 + 6.0;
 float hillHeight(float azimuth) {
   float height = 80.0 + 45.0 * sin(3.0 * azimuth + 1.0) + 30.0 * sin(7.0 * azimuth + 2.3)
     + 14.0 * sin(13.0 * azimuth + 0.7) + 6.0 * sin(29.0 * azimuth + 4.1);
   return max(height, 8.0);
 }
 
-vec3 skyColor(vec3 direction) {
-  float up = max(direction.z, 0.0);
-  vec3 sky = mix(HORIZON, ZENITH, pow(up, 0.4));
-  float azimuth = atan(direction.x, direction.y);
-  float town = exp(-pow((azimuth - TOWN_AZIMUTH) / 0.5, 2.0)) * exp(-up * 16.0);
-  return sky + TOWN * town;
-}
-
 void main() {
   vec3 direction = normalize(uForward + vView.x * uTan.x * uRight + vView.y * uTan.y * uUp);
   float horizontal = max(length(direction.xy), 1e-6);
   vec2 heading = direction.xy / horizontal;
-  vec3 color = skyColor(direction);
-  // The air at the horizon in this direction. Far ground and far hills fade into it.
-  vec3 haze = skyColor(vec3(heading, 0.0));
+  // The glow of the town in this direction, at the horizon. It fades with the height in the sky.
+  float townOffset = (atan(direction.x, direction.y) - TOWN_AZIMUTH) / 0.5;
+  vec3 townGlow = TOWN * exp(-townOffset * townOffset);
+  float up = max(direction.z, 0.0);
+  vec3 color = mix(HORIZON, ZENITH, pow(up, 0.4)) + townGlow * exp(-up * 16.0);
+  // The air at the horizon in this direction: the sky color with no height. Far ground and
+  // far hills fade into it.
+  vec3 haze = HORIZON + townGlow;
 
   // Horizontal distance to the ground along the ray, or no ground.
   float ground = direction.z < 0.0 ? uEye.z / -direction.z * horizontal : -1.0;
@@ -114,7 +113,8 @@ void main() {
   if (ground < 0.0 || s < ground) {
     vec2 foot = uEye.xy + heading * s;
     float rayHeight = uEye.z + s * direction.z / horizontal;
-    if (rayHeight < hillHeight(atan(foot.x, foot.y))) {
+    // No hill is higher than HILL_TOP, so a ray above it needs no look at the hills.
+    if (rayHeight < HILL_TOP && rayHeight < hillHeight(atan(foot.x, foot.y))) {
       color = mix(HILL, haze, 0.45);
       ground = -1.0;
     }

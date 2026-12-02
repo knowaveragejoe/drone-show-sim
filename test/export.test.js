@@ -75,7 +75,7 @@ test('a coordinate has centimeters, and no minus sign when it rounds to zero', (
 
 test('the CSV file of a drone has the header, then time, position, and color on each line', () => {
   const samples = sampleShow(plan, 10);
-  const lines = skybrushCsv(samples, 5).trimEnd().split('\n');
+  const lines = new TextDecoder().decode(skybrushCsv(samples, 5)).trimEnd().split('\n');
   assert.equal(lines[0], SKYBRUSH_CSV_HEADER);
   assert.equal(lines.length, samples.times.length + 1);
   const row = /^(\d+),(-?\d+\.\d\d),(-?\d+\.\d\d),(-?\d+\.\d\d),(\d{1,3}),(\d{1,3}),(\d{1,3})$/;
@@ -90,10 +90,38 @@ test('the CSV file of a drone has the header, then time, position, and color on 
   assert.equal(droneFileName(0), 'Drone 1.csv');
 });
 
+test('the CSV file writes each coordinate as meters() does, and each time and color in digits', () => {
+  const values = [0, -0.004, 0.004, -0.005, -12.05, 3, 0.07, 99.999, -1234.5678, 1e-9, -1e-9, 512.345, -0.995];
+  const samples = {
+    count: 1,
+    times: values.map((value, frame) => frame * 40 + (frame === values.length - 1 ? 1234567 : 0)),
+    positions: Float32Array.from(values.flatMap((value) => [value, -value, value * 7])),
+    colors: Uint8Array.from(values.flatMap((value, frame) => [frame, 255 - frame, frame * 19])),
+  };
+  const lines = new TextDecoder().decode(skybrushCsv(samples, 0)).trimEnd().split('\n').slice(1);
+  lines.forEach((line, frame) => {
+    const at = frame * 3;
+    const position = [0, 1, 2].map((axis) => meters(samples.positions[at + axis]));
+    const color = [0, 1, 2].map((axis) => String(samples.colors[at + axis]));
+    assert.equal(line, [String(samples.times[frame]), ...position, ...color].join(','));
+  });
+});
+
 test('the CRC-32 is the one that ZIP files use', () => {
   // The standard check value of CRC-32.
   assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
   assert.equal(crc32(new Uint8Array(0)), 0);
+  // Each length from 0 to 40 bytes, so that the eight-byte steps and the rest both count:
+  // the result equals a plain bitwise CRC-32.
+  const data = Uint8Array.from({ length: 40 }, (_, i) => (i * 157 + 11) & 0xff);
+  for (let length = 0; length <= data.length; length++) {
+    let crc = 0xffffffff;
+    for (const byte of data.subarray(0, length)) {
+      crc ^= byte;
+      for (let k = 0; k < 8; k++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+    }
+    assert.equal(crc32(data.subarray(0, length)), (crc ^ 0xffffffff) >>> 0, `length ${length}`);
+  }
 });
 
 /**
@@ -159,7 +187,7 @@ test('the Skybrush CSV export holds one CSV file per drone and nothing else', as
     Array.from({ length: plan.count }, (_, drone) => droneFileName(drone)),
   );
   const samples = sampleShow(plan, 4);
-  assert.equal(files[7].text, skybrushCsv(samples, 7));
+  assert.equal(files[7].text, new TextDecoder().decode(skybrushCsv(samples, 7)));
 });
 
 test('each export format starts with one of its own frame rates', () => {

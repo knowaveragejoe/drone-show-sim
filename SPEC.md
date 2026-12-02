@@ -214,7 +214,10 @@ The picks are the same as those of a plain search of every candidate, also for t
 The first N picks are the same for every larger N, so the sampler picks only as many as it needs, and picks more from where it stopped.
 
 The optimization and the walk use hashes of grid cells. The walk first checks the point that it kept last, which rejects most points with one distance check.
-At 1,000 drones the optimization takes about 50 to 120 ms per surface, and the walk about 20 to 35 ms per curve.
+The optimization keeps a copy of the cloud in cell order, so the points of a cell are next to each other in memory.
+A pick that did not move skips the next passes until a pick near it moves, because nothing near it has changed. Most picks stop after a few passes, so most of the work is in the first passes.
+Each pick near the moving pick counts once. Two cells can share one list of the hash, so a search can find a pick twice. Before milestone 41 the list of near picks had room for one entry per pick, so the copies could push a pick out of the list. With 10 drones or fewer, a pick could then move onto a neighbor that it did not see, and two picks could even share a point.
+At 1,000 drones the optimization takes about 20 to 40 ms per surface (50 to 85 ms before milestone 41), and the walk about 20 to 35 ms per curve.
 
 ### 3. Place the formation
 
@@ -238,6 +241,7 @@ All spacing checks use the spacing distance: the distance between two drones wit
 The planner gets the spacing distance from copies of the points with each height times `k`. That scale is linear, so a straight flight on the copies is still straight, all drones still share one progress value, and every exact check of stage 7 and stage 7a works on the copies as it is. A shrink or growth of a stop is still a uniform scale on the copies too.
 
 For each formation, the simulator finds the smallest spacing distance between any two targets.
+A grid of cells finds it. Two points that are closer than the cell size are in the same cell or in cells side by side, so the search checks only those pairs. When the closest pair that it finds is not closer than the cell size, a closer pair could be farther apart in the grid, so the search starts again with larger cells. The result is the same as a check of every pair. Below 64 points, the check of every pair is faster, so it is used.
 The readout shows this distance in red when it is below the minimum spacing.
 A turn about the vertical axis does not change any height difference. A tilt, a rock, a roll, and a turn about a tilted axis do. With a vertical spacing that is not the minimum spacing, the spacing of a formation that leans in its hold is the smallest spacing at up to 24 poses of the hold, about one for each 5° of motion.
 A formation that lies flat has no height differences, so the vertical spacing does not change it. An upright curve, such as a ring or the sides of a heart, has drones above one another, so it needs a larger size.
@@ -302,6 +306,8 @@ Several measures make the solver fast:
 | Canonical copies | A size, height, or spacing change needs no solve. |
 | A store of the last 256 results | Undo, redo, and a value set back need no solve. |
 | Warm start | A solve that is not in the store starts from the last solution between the same two shapes. It keeps each earlier pair that is still the cheapest of its row, and the solver assigns only the other drones. A small change of drone count then frees only the drones that changed, and a yaw change gets 2 to 5 times faster. The canonical grid keeps each drone at the same cell for every drone count with the same grid width, so the warm start stays good. A warm start from a solution with fewer than 75% of the drones is not used. |
+| Row reduction after a warm start | After the warm start, augmenting row reduction assigns most of the free drones, as it does in a cold start. It is much faster than the shortest path search that assigns the rest. |
+| A poor warm start starts cold | When more than half of the drones are still free after the row reduction, the warm start is poor, for example after a large turn. The solver then starts cold, which is faster. A yaw change at 1,000 drones takes about 0.3 seconds, not 0.4. |
 | Coarse to fine | A cold solve of 400 drones or more first solves a spread sample of a quarter of the drones and targets, in farthest point order. That solution is the warm start of the full solve. This halves the time of a cold solve. |
 | Lazy sampling | The farthest point sampler picks only as many targets as there are drones, and picks more when the count grows. |
 | Stored pairings | Autosave keeps the pairings of the last plan with the project. On the next page load, they are the warm starts of the first plan, so each solve only checks them. |
@@ -315,13 +321,15 @@ Measured on a slow cloud CPU at 1,000 drones:
 
 | Change | Time |
 |---|---|
-| Size, height, grid spacing, color, chase, undo, redo | 3 to 30 ms |
+| Size, height, grid spacing, color, chase, undo, redo | 3 to 35 ms |
 | A swing angle or swing time | 5 to 40 ms: a new check of the hold |
 | Turn rate of a turning formation, size of a turning formation | about 50 ms |
-| Drone count by a few drones | 0.5 to 0.8 seconds: new targets for each shape, and warm solves |
-| A new shape, a yaw change, or a tilt change | 0.2 to 0.7 seconds |
-| A cold plan of the default show | about 1 second |
-| A page open with stored pairings | about 0.35 seconds of planning |
+| Drone count by a few drones | 0.45 to 0.6 seconds: new targets for each shape, and warm solves |
+| A new shape, a yaw change, or a tilt change | 0.2 to 0.4 seconds |
+| A cold plan of the default show | about 0.95 seconds |
+| A page open with stored pairings | about 0.3 seconds of planning |
+
+The section Performance gives these times before and after milestone 41.
 
 A slider for drone count, yaw, tilt, or turn rate applies each step of a drag up to 250 drones. Above 250 drones, it applies its value when the user lets go. The other sliders apply each step at every fleet size.
 
@@ -735,6 +743,7 @@ The Drones tab holds the drone list: the id, position, and speed of each drone a
 The tab shows the drone count.
 The list fills the height of the sidebar.
 It draws only the rows that are visible, so 1,000 drones stay fast.
+Each frame, it first reads the height and the scroll position of the list, and only then writes. It writes a value only when the value changed. A read after a write makes the browser lay out the page a second time in the same frame.
 
 When the Drones tab opens, the list scrolls to the selected drone.
 The left and right arrow keys move between the tabs.
@@ -869,6 +878,7 @@ Undo and redo do not move the camera.
 Previous, Play and pause, and Next buttons; the timeline strip with a playhead; the time readout; and the playback speed.
 Times show as minutes, seconds, and tenths, for example `1:05.3`.
 The Space key toggles play and pause.
+Each frame, the time readout, the playhead, and the Play button change only when their value changes. The readout shows tenths of a second, so while the show plays, most frames do not change its text. While the show is paused, a frame writes nothing to them.
 
 Next moves the timeline to the start of the next hold, or to the end of the show after the last one. Previous moves it to the start of the hold that the timeline is in. From less than 1 s after the start of a hold, it goes on to the hold before, as in a music player, and from the first hold it goes to the start of the show. Both keep play and pause as they are. When the timeline lands on a hold, the sidebar shows that formation. The left and right arrow keys do the same, except in a control that uses them: a number box, a slider, a list, or the tabs.
 
@@ -895,7 +905,7 @@ When the plan changes, the timeline keeps the same moment: the end stays the end
 
 The view draws these parts in this order:
 
-1. Sky, field, and hills: one triangle that covers the view. Its fragment shader finds the direction of each pixel from the camera axes. Above the horizon it draws a sky that is dark at the top and lighter at the horizon, with the faint glow of a town far behind the show. Below the horizon it finds where the ray meets the ground and draws grass with a faint grain. The light of the show tints the field under it a little. The grass of the audience area is a little lighter, as trodden grass is, and a faint pale barrier, like a rope, marks its edge with square corners. The barrier is 0.25 m wide, but never thinner than about one pixel, so the area shows from every distance. Its edges blend over one pixel, so a far barrier stays a smooth line. Showtime shows it too, but from the audience seat the crowd hides the near ground. The hills stand on a ring 3.5 km from the show, 8 to 170 m high. Far ground and far hills fade into the haze of the horizon. A little noise keeps the dark gradients from showing bands.
+1. Sky, field, and hills: one triangle that covers the view. Its fragment shader finds the direction of each pixel from the camera axes. Above the horizon it draws a sky that is dark at the top and lighter at the horizon, with the faint glow of a town far behind the show. Below the horizon it finds where the ray meets the ground and draws grass with a faint grain. The light of the show tints the field under it a little. The grass of the audience area is a little lighter, as trodden grass is, and a faint pale barrier, like a rope, marks its edge with square corners. The barrier is 0.25 m wide, but never thinner than about one pixel, so the area shows from every distance. Its edges blend over one pixel, so a far barrier stays a smooth line. Showtime shows it too, but from the audience seat the crowd hides the near ground. The hills stand on a ring 3.5 km from the show, 8 to 170 m high. Far ground and far hills fade into the haze of the horizon. A little noise keeps the dark gradients from showing bands. The shader finds the glow of the town one time for each pixel, for the sky and for the haze. A ray that passes the ring of hills above 175 m, the base height plus the height of each of its waves, cannot meet a hill, so the shader does not compute the shape of the hills for it.
 2. Stars: 1,600 points at infinity, above 4°, many dim and a few bright, in faint tints. They fade near the horizon and twinkle a little.
 3. Crowd: 1,200 people on the field from the audience line 35 m back, 140 m wide, denser at the front. Each person is one quad that turns about its vertical axis to face the camera. The fragment shader cuts out the outline of a person seen from behind: a head, a neck, sloped shoulders, and the body, with smooth joins. Heights and widths vary, a few people are children, and 5 percent hold up a phone with a lit screen. The show lights the top edges of the people with its mean color. Alpha to coverage smooths the outlines. The crowd is the only solid part: it writes the depth buffer.
 4. Ground grid, flight volume, paths, and route: lines with additive blending. They test the depth buffer, so the crowd hides them, and they write no depth.
@@ -1032,6 +1042,7 @@ Both formats sample the same light: the color of the drone times its brightness,
 The rules of the importer come from its source: the `parse_compressed_csv_zip` function of Skybrush Studio for Blender. It sorts the files by name with numbers in order, skips a first line that starts with `Time [msec]` or `Time_msec`, reads the time and the position as numbers with decimals, and reads the color as whole numbers.
 
 A large show takes some seconds: 1,000 drones at 25 frames per second give 3.6 million lines, about 30 MB in the ZIP file. The export compresses 32 files at the same time.
+The export writes the bytes of each CSV file directly, digit by digit, with no text step. The CRC-32 of the ZIP file reads 8 bytes at a time with 8 tables (slicing by 8). Most of the time that is left goes to deflate in the browser.
 
 ### Finale 3D VVIZ
 
@@ -1119,8 +1130,8 @@ No `npm install` is necessary.
 
 | Module | What the tests check |
 |---|---|
-| `sample.js` | Target count. The first N picks stay the same for a larger N. Smallest spacing on a known point set. The grid sampler picks the same points as a plain search, for each built-in shape, an SVG drawing, an OBJ model, points on a line, and points with many ties. The walk spaces a ring evenly, keeps the spacing at a sharp corner, and handles small and large counts. The optimization never brings picks closer, gains at least 5 percent on each built-in surface, keeps the picks apart, and repeats. |
-| `assign.js` | Each drone gets one target. The total cost equals a brute-force search on small cases, and the plain Hungarian algorithm on larger cases. A warm start from a changed problem, or from a problem of another size, is still optimal. The prices prove the solution optimal. Scaling or moving a point set keeps the best pairing. Cold, warm, and coarse to fine solves of a large fleet with ties give the same pairing. |
+| `sample.js` | Target count. The first N picks stay the same for a larger N. Smallest spacing on a known point set. The grid sampler picks the same points as a plain search, for each built-in shape, an SVG drawing, an OBJ model, points on a line, and points with many ties. The walk spaces a ring evenly, keeps the spacing at a sharp corner, and handles small and large counts. The optimization never brings picks closer, gains at least 5 percent on each built-in surface, keeps the picks apart, and repeats. In a fleet of 3 or 10 drones, it never brings picks closer and no two picks share a point. The grid search for the smallest spacing equals a check of every pair. |
+| `assign.js` | Each drone gets one target. The total cost equals a brute-force search on small cases, and the plain Hungarian algorithm on larger cases. A warm start from a changed problem, or from a problem of another size, is still optimal. The prices prove the solution optimal. Scaling or moving a point set keeps the best pairing. Cold, warm, and coarse to fine solves of a large fleet with ties give the same pairing. A poor warm start, after a turn of 90°, gives the same pairing as a cold start, for a direct solve and for coarse to fine. |
 | `motion.js` | Duration for known cases. No limit is exceeded. Positions at the start and the end. Closest approach equals a dense time scan, and with a limit it stops at a pair below the limit. The closest pair is the pair of the closest approach, at the progress of that moment. The time of a progress value is the inverse of the progress at a time. Turn profile for long and short holds, with room for the centripetal acceleration. A swing fits whole swings in the hold, starts and ends at rest, and stays inside its speed bound. The hold angles add up. The pose rotation equals the three rotations in order, and each tilt leans the right way. |
 | `obj.js` | Triangles, faces with four corners, negative indices, up axis. |
 | `svg.js` | Each path command, compact numbers and arc flags, smooth curves, arcs on each side, the error rule, each transform and their order, each basic shape, nested groups, skipped elements, namespaces, the orientation and scale of the cloud. Each color format, stroke before fill, the style attribute, colors from groups, `currentColor`, and the color of each cloud point. |
@@ -1129,7 +1140,7 @@ No `npm install` is necessary.
 | `scenery.js` | The crowd: its size, its area, the spacing of the people, the clear space at the seat, heights, phones, a denser front. The audience area: every person and the seat inside it, with 2 m of room inside the barrier, and its front edge toward the show. The stars: unit directions above 4°, a few bright ones. Both are the same each time. |
 | `demos.test.js` | Each demo has a name, a line, and a relative URL of a file in `demos/`. The list and the folder match. Each demo loads like an imported project file and passes every check. |
 | `page.test.js` | The module preload list equals the modules that the page imports. Every link that the page loads is relative and is a file. The link preview picture is on the site and has the size that its tags give. The version is the last milestone that is done. The script and the style sheet use the same width for the phone layout, and the style sheet has each height of the sheet. Each explanation in the sidebar is on its row, not on its control. Each readout of the Checks panel has an explanation. |
-| `export.js` | Each format starts with one of its own frame rates. The grid of a VVIZ file reaches the end of the show. The kept samples leave out a straight run, keep each corner, leave out a steady value, and keep noise within the tolerance. A VVIZ file read back by the rules of the format: each position within its tolerance with the VVIZ axes, each color within 1, ids from 0, and few light actions for a steady light. The export gives a ZIP file for Skybrush CSV and JSON text for VVIZ. The frame times at each frame rate, with the end of the show as the last frame. Each sample against the position and the light of the planner, the start and the end on the ground. Coordinates with centimeters and no minus sign at zero. The CSV file: the header and the form of each line. The CRC-32 check value. A ZIP file read back field by field: names in UTF-8, the CRC of each file, deflate, the date and the time. The export holds one file per drone and no other file. |
+| `export.js` | Each format starts with one of its own frame rates. The grid of a VVIZ file reaches the end of the show. The kept samples leave out a straight run, keep each corner, leave out a steady value, and keep noise within the tolerance. A VVIZ file read back by the rules of the format: each position within its tolerance with the VVIZ axes, each color within 1, ids from 0, and few light actions for a steady light. The export gives a ZIP file for Skybrush CSV and JSON text for VVIZ. The frame times at each frame rate, with the end of the show as the last frame. Each sample against the position and the light of the planner, the start and the end on the ground. Coordinates with centimeters and no minus sign at zero. The CSV file: the header and the form of each line, each coordinate as the text function writes it, and each time and color in digits, also for edge values. The CRC-32 check value, and the CRC of each length from 0 to 40 against a bitwise CRC. A ZIP file read back field by field: names in UTF-8, the CRC of each file, deflate, the date and the time. The export holds one file per drone and no other file. |
 | `autosave.js` | A saved project loads again, one save for many quick changes, the delay, no storage, saved text that is not valid, a failed save. Pairings go through storage unchanged, and a later planner that starts from them gives the same plan. Pairings that are broken are dropped or repaired. |
 | `state.js` | A duplicate: a copy of the formation right after it, with the others the same. A move: the formation at its new place, the others in their order. Export then import gives the same state. Import rejects bad files. Version 1 files load. A file with no spread setting gets the spread. A file with no vertical spacing has one spacing, and a file with no hover height flies straight from the grid. A file with no color pattern gets one solid color. Drawing colors need an SVG drawing. A file with no flight lights keeps the lights on. A file with only the name of the effect and a dark level beside it keeps both. Flight lights with some settings get the fallbacks of the others. Export then import keeps the flight lights. Import rejects a bad effect, a bad choice (also a pulse style), a bad color, and a number out of range. |
 | `plan.js` | Problems: the kind and the step of each problem, with the same words as the list of words. A click on a problem: the closest pair of a flight at the moment of its closest approach, the closest pair of a formation, the drones below the ground and the lowest one, the drones outside the flight volume, the start of the hold for a motion; the takeoff, the hover layer, and a spread with the drones outside, and only those. The span of a preview, with its limits at the start and the end of the show. Previous and next: each hold in turn and then the end, the start of the current hold, the hold before from just after a start, the start and the end of the show, a jump from a transition. One formation: targets, even spacing on a curve and on a surface, timeline, checks. Storyboard: one step per formation, no jump between steps, each stop holds every target one time, the closest approach bound, stored results equal fresh results. Hold motion: the end pose of a turn, the turn speed and acceleration, a turn that is too fast, a turn that leaves the flight volume, the route of a drone. Forward and sideways tilt, a sway that ends where it started, a rock below the ground and out of the volume, swings too fast for each limit, patterns that stay on a tilted formation, all motions together. Light chase: the head and the tail of a band, the direction, the repeat time, the fades, the path of each pattern, a path that follows the drones and ignores the yaw. Flight lights: the fade in and out of an effect over the fade time and its share in a short flight, a dark flight that leaves and arrives lit, the dark level and the fade time, the colors that still blend, the landing lights. The hash: it repeats, and it spreads evenly. The six colors of the rainbow. A twinkle in its slot, and the number of twinkles per second at a slow, a middle, and a fast rate. A glimmer over the dark level, whiter at a twinkle, red with a red spark color, the same at the same time, more lit drones at a faster rate. A starburst: the ripple from the middle as the audience sees it, the ring of the flash halfway out, the outer drones not yet reached, the peak, the embers that go dark, the arrival. An inward starburst: the reversed ripple, the outer drones first and in the spark color, longer embers that glow longer. The place of a drone for each band direction. A color wave in four directions: each color against the hue of its place, many hues at once, whole spokes, the old colors at the start and the new ones at the end. A color wave all together: one hue for the fleet, a cycle at the band speed. Bands: the drone colors, each brightness against the phase of its place, about the band width of the drones lit, the whole fleet together. A pulse: the breath, the two beats and the rest of a heartbeat, a strobe flash in the spark color for the whole fleet at the pulse rate. A dissolve: the moments in the middle of the transition, the old or the new color away from a spark, the spark at a moment, the old colors at the start and the new ones at the end. A speed glow: each brightness against the speed of the drone. Hover layer and rows: a straight lift-off in rows with the row delays, the first row higher halfway, a drone that waits at rest, a touchdown in rows onto the grid, the grid spacing in both legs (checked over time), a takeoff to a large formation that fits only with the hover layer, a hover layer outside the flight volume. Spread: the even factor between two formations, the bisection of a takeoff and a landing, no candidate that fails a check, a crossing within 3% of the minimum spacing, the room of a stop in the flight volume, spreads that fit their room, a spread that fits winning over a faster one that leaves the volume, the spread factors of the bound for each kind of stop, the largest spread, the spread point and the volume floor and top, one leg for a safe flight, the minimum spacing in every leg (checked against a full search), legs that join, speed limits, the color blend in the cross, the route corners, no spread when it does not make the flight safe, a spread outside the flight volume. Colors: a solid formation, each gradient against its path (with a yaw), an outward gradient on a sphere, drawing colors at full brightness and the formation color for an outline with no color, the blend of each drone in a transition and through a spread, the colors of the landing. |
@@ -1181,6 +1192,59 @@ GitHub Pages lets a browser keep each file for 10 minutes, so for a few minutes 
 
 A local static server also runs the site: `uv run python -m http.server 8000`.
 
+## Performance
+
+Milestone 41 made the planner, the export, the page, and the tests faster. The results are the same:
+
+- the same pairs from the solver in each plan of the demos and the default show, and the same smallest spacing of each formation (in a rare exact tie between two best pairings, rounding can choose the other one);
+- the same picks from the optimization in each compared case with more than 10 drones (90 cases of shapes, models, and counts from 2 to 1,000); with 10 drones, the picks are better, as stage 2 tells;
+- the same bytes in each export file;
+- the same pixels in the 3D view.
+
+The times are medians on the slow CPU of a cloud container, in Node 22 for the planner and the export. "Before" is milestone 40, measured on the same machine in the same session. Small times, below about 5 ms, change by up to 50 percent from one run to the next.
+
+| Planner | Before | After | Faster |
+|---|---:|---:|---:|
+| Cold plan, default show, 100 drones | 169 ms | 103 ms | 1.6× |
+| Cold plan, The works, 400 drones | 744 ms | 563 ms | 1.3× |
+| Cold plan, default show, 1,000 drones | 1,183 ms | 965 ms | 1.2× |
+| Page open with stored pairings, The works | 602 ms | 398 ms | 1.5× |
+| Page open with stored pairings, default show, 1,000 drones | 408 ms | 279 ms | 1.5× |
+| Size change, 1,000 drones | 65 ms | 36 ms | 1.8× |
+| Height change, 1,000 drones | 47 ms | 28 ms | 1.7× |
+| Hold time change, 1,000 drones | 50 ms | 28 ms | 1.8× |
+| Yaw change, 1,000 drones | 421 ms | 311 ms | 1.4× |
+| Tilt change, 1,000 drones | about 700 ms | 320 to 360 ms | about 2× |
+| Drone count change, 1,000 drones | 957 ms | 572 ms | 1.7× |
+| Drone count change, The works | 705 ms | 468 ms | 1.5× |
+| Optimization of one surface, 1,000 drones | 51 to 85 ms | 18 to 40 ms | about 2.2× |
+
+| Export | Before | After | Faster |
+|---|---:|---:|---:|
+| Skybrush CSV, default show, 1,000 drones, 25 frames per second | 4.55 s | 2.77 s | 1.6× |
+| Skybrush CSV, The works, 10 frames per second | 2.24 s | 1.51 s | 1.5× |
+| VVIZ, default show, 1,000 drones | 1.15 s | 0.84 s | 1.4× |
+| VVIZ, The works | 1.85 s | 1.46 s | 1.3× |
+
+The page was measured in headless Chromium at 1280 × 800, with software WebGL (SwiftShader), while the show played with the Drones tab open. Software WebGL draws on the CPU, so the frame rate is far below that of a real graphics card, but a change in it shows a change in the work of the GPU.
+
+| Page | Before | After |
+|---|---:|---:|
+| First frame, default show | 708 ms | 643 ms |
+| First frame, The works | 1,508 ms | 1,320 ms |
+| First frame, default show at 1,000 drones | 2,010 ms | 1,810 ms |
+| Frame rate, default show | 12.3 per second | 14.2 per second |
+| Frame rate, The works | 10.8 per second | 12.7 per second |
+| Script time for each frame | 1.4 to 1.5 ms | 0.8 to 1.3 ms |
+| Layout time for each frame | 1.7 to 1.9 ms | 0.7 to 1.4 ms |
+| Layouts for each frame | 2 | 1 |
+
+At 1,000 drones the frame rate stayed at about 9.5 per second: there, the software WebGL takes most of the frame.
+
+The unit tests (`npm test`) take about 13 s, not 22 s. The tests of the flight lights share one planner, so the transitions that they share are solved one time.
+
+The positions and the lights of each frame were already fast: about 0.015 ms for 1,000 drones. They did not change.
+
 ## Milestones
 
 Claude checks each milestone before the next one starts. Each milestone is one or more commits.
@@ -1227,13 +1291,14 @@ Claude checks each milestone before the next one starts. Each milestone is one o
 | 38 | Audience area | A faint pale barrier on the field marks the audience area, and its grass is a little lighter. The barrier stays at least one pixel wide, so the area shows from every distance. | Done |
 | 39 | Export for drones | The Project menu exports the show as Skybrush CSV files in a ZIP file, for Skybrush Studio for Blender and from there real drones. A dialog sets the frame rate and warns about problems and a show that does not land. | Done |
 | 40 | VVIZ export | Export for drones can also save a VVIZ file for Finale 3D. It gives positions 10 times each second and lights at the frame rate, and it leaves out the samples that a straight line between kept samples gives within 2 cm and 1 of 255. | Done |
+| 41 | Speed | The planner, the export, the page, and the tests are faster, with the same results: a cold plan 1.2 to 1.6 times, a change at 1,000 drones 1.4 to 2 times, the export 1.3 to 1.6 times, one layout for each frame, not two, and the unit tests 1.7 times. In a fleet of 10 drones or fewer, the optimization no longer misses near picks. The section Performance gives the measurements. | Done |
 
 ## Known limits
 
 - On a surface, the closest pair of targets is about 0.75 to 0.85 of a perfect hexagonal spacing. Each target is a point of the cloud, so the cloud size limits the optimization. A cloud of 80,000 points gave about 0.8 at 1,000 drones, but took about three times as long.
 - A cusp or a sharp corner costs spacing: the targets keep away from the other side of the cusp, so the gap at the cusp is larger.
 - A change of drone count moves every target a little, so the assignments need new solves.
-- A cold plan of a large show, a new shape, a yaw change, or a change of drone count still pauses the page at 1,000 drones: about 1 second for a cold plan of the default show (a page open with stored pairings plans in about 0.35 seconds), and 0.2 to 0.8 seconds for the others, on a slow CPU. If this is a problem, the next step is to run the planner in a Web Worker.
+- A cold plan of a large show, a new shape, a yaw change, or a change of drone count still pauses the page at 1,000 drones: about 0.95 seconds for a cold plan of the default show (a page open with stored pairings plans in about 0.3 seconds), and 0.2 to 0.6 seconds for the others, on a slow CPU. If this is a problem, the next step is to run the planner in a Web Worker.
 - Drones fly straight legs. The spread keeps the minimum spacing in a transition, but it makes the transition longer. The formations grow only as much as an exact check needs, but in a takeoff or a landing only the formation can grow, so a formation that nearly fills the flight volume can still leave it. The simulator does not plan a path around a single conflict, and it does not move only the drones that conflict: in a stress test, a median of 19% of the drones took part in the conflicts of an unsafe flight.
 - A spread cannot fix a stop whose targets are too close together. It also cannot fix a takeoff when the grid spacing is not more than the minimum spacing.
 - A drone can land on a grid cell that is not the one it started from.

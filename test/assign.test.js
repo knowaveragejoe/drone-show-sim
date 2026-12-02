@@ -302,6 +302,26 @@ test('a large fleet gets the same assignment from a cold start, a warm start, an
   assert.ok(Math.abs(totalCost(cost, count, cold.columnOfRow) - best) <= TIE_BREAK * largest(cost) * count);
 });
 
+test('a poor warm start, from a large turn, gives the same assignment as a cold start', () => {
+  // After a turn of 90 degrees, few earlier pairs are still the cheapest of their row. The
+  // solver then starts cold. Both sizes: a direct solve, and coarse to fine.
+  for (const count of [200, 420]) {
+    const cloud = builtinCloud('heart', 1);
+    const order = farthestPointOrder(cloud, count);
+    const starts = takeoffGrid(count, 3);
+    const targets = new Float32Array(count * 3);
+    const turned = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const [x, y, z] = cloud.subarray(order[i] * 3, order[i] * 3 + 3);
+      targets.set([x * 80, y * 80, z * 80 + 60], i * 3);
+      turned.set([-y * 80, x * 80, z * 80 + 60], i * 3);
+    }
+    const cold = assignTargets(starts, targets, count);
+    const warm = assignTargets(starts, targets, count, assignTargets(starts, turned, count));
+    assert.deepEqual(warm.columnOfRow, cold.columnOfRow, `${count} drones`);
+  }
+});
+
 test('a corrupt warm start still gives an optimal assignment', () => {
   const random = createRng(35);
   const n = 50;

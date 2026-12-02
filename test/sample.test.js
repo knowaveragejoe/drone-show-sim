@@ -53,6 +53,56 @@ test('closestSpacing finds the smallest distance', () => {
   assert.equal(closestSpacing(points, 2), 10);
 });
 
+test('closestSpacing of a large set equals a check of every pair', () => {
+  /** @param {Float32Array} points @param {number} count */
+  const everyPair = (points, count) => {
+    let smallest = Infinity;
+    for (let i = 0; i < count; i++) {
+      for (let j = 0; j < i; j++) {
+        const dx = points[i * 3] - points[j * 3];
+        const dy = points[i * 3 + 1] - points[j * 3 + 1];
+        const dz = points[i * 3 + 2] - points[j * 3 + 2];
+        smallest = Math.min(smallest, dx * dx + dy * dy + dz * dz);
+      }
+    }
+    return Math.sqrt(smallest);
+  };
+  const random = createRng(41);
+  const sets = [];
+  // Targets of each built-in shape, with heights scaled as in the spacing distance.
+  for (const shape of Object.keys(BUILTIN_SHAPES)) {
+    const cloud = builtinCloud(shape, 1);
+    for (const count of [64, 65, 300]) {
+      const order = farthestPointOrder(cloud, count);
+      const points = new Float32Array(count * 3);
+      order.forEach((point, k) => points.set([cloud[point * 3] * 40, cloud[point * 3 + 1] * 40, cloud[point * 3 + 2] * 60], k * 3));
+      sets.push(points);
+    }
+  }
+  // Gaps that grow along a line: the first cell size is far too large for the closest pair.
+  const growing = new Float32Array(300 * 3);
+  for (let i = 0; i < 300; i++) growing[i * 3] = i * i * 0.01;
+  sets.push(growing);
+  // Two clusters far apart: the first cell size is far too large.
+  const clusters = new Float32Array(500 * 3);
+  for (let i = 0; i < 500; i++) clusters.set([(i % 2) * 1000 + random(), random(), random()], i * 3);
+  sets.push(clusters);
+  // Points that share places: the smallest spacing is 0.
+  const shared = new Float32Array(200 * 3);
+  for (let i = 0; i < shared.length; i++) shared[i] = Math.floor(random() * 5);
+  sets.push(shared);
+  // All points at one place.
+  sets.push(new Float32Array(100 * 3));
+  // A flat random set.
+  const flat = new Float32Array(800 * 3);
+  for (let i = 0; i < 800; i++) flat.set([random() * 100, random() * 100, random()], i * 3);
+  sets.push(flat);
+  for (const points of sets) {
+    const count = points.length / 3;
+    assert.equal(closestSpacing(points, count), everyPair(points, count), `${count} points`);
+  }
+});
+
 test('closestSpacing is infinite for fewer than two points', () => {
   assert.equal(closestSpacing(new Float32Array(3), 1), Infinity);
   assert.equal(closestSpacing(new Float32Array(0), 0), Infinity);
@@ -181,6 +231,24 @@ test('relaxPicks moves picks apart on a surface, and never closer', () => {
       const after = closestSpacing(pointsAt(cloud, relaxed), count);
       assert.ok(after >= before, `${shape} ${count}: ${after} < ${before}`);
       assert.ok(after >= before * 1.05, `${shape} ${count}: gain ${after / before}`);
+    }
+  }
+});
+
+test('relaxPicks never brings picks closer in a small fleet', () => {
+  // In a small fleet, the hash that finds the picks near a pick gives some picks twice.
+  // Each pick must still count, or a pick can move onto a neighbor that it did not see.
+  for (const shape of ['sphere', 'cube', 'torus', 'disc']) {
+    for (const seed of [1, 2]) {
+      const cloud = builtinCloud(shape, seed);
+      for (const count of [3, 10]) {
+        const sampled = farthestPointOrder(cloud, count);
+        const relaxed = relaxPicks(cloud, sampled);
+        assert.equal(new Set(relaxed).size, count, `${shape} ${seed} ${count}: no two picks share a point`);
+        const before = closestSpacing(pointsAt(cloud, sampled), count);
+        const after = closestSpacing(pointsAt(cloud, relaxed), count);
+        assert.ok(after >= before, `${shape} ${seed} ${count}: ${after} < ${before}`);
+      }
     }
   }
 });

@@ -117,9 +117,12 @@ export function sampleTimes(plan, times) {
     positionsAt(plan, seconds, position);
     lightsAt(plan, seconds, position, color, brightness);
     positions.set(position, frame * count * 3);
-    for (let i = 0; i < count * 3; i++) {
-      const value = color[i] * brightness[Math.floor(i / 3)];
-      colors[frame * count * 3 + i] = Math.round(255 * Math.min(1, Math.max(0, value)));
+    const at = frame * count * 3;
+    for (let drone = 0; drone < count; drone++) {
+      const light = brightness[drone];
+      for (let i = drone * 3; i < drone * 3 + 3; i++) {
+        colors[at + i] = Math.round(255 * Math.min(1, Math.max(0, color[i] * light)));
+      }
     }
   });
   return { count, times, positions, colors };
@@ -127,8 +130,7 @@ export function sampleTimes(plan, times) {
 
 /**
  * A coordinate in meters with centimeter precision, such as -12.05. A value that rounds to zero
- * has no minus sign. Whole centimeters make this faster than `toFixed`, which matters for a large
- * show: 1,000 drones at 25 frames per second give millions of lines.
+ * has no minus sign. The CSV files write the same text with `writeMeters`.
  * @param {number} value
  */
 export function meters(value) {
@@ -138,24 +140,96 @@ export function meters(value) {
   return `${centimeters < 0 ? '-' : ''}${(size - part) / 100}.${part < 10 ? '0' : ''}${part}`;
 }
 
+// The characters of a CSV line, as bytes.
+const COMMA = 0x2c;
+const NEWLINE = 0x0a;
+const MINUS = 0x2d;
+const DOT = 0x2e;
+const ZERO = 0x30;
+// Room for one CSV line, bytes. Seven numbers of up to 24 characters each, with their commas,
+// fit with room to spare.
+const CSV_LINE_ROOM = 256;
+// Below this, `writeInteger` writes the digits itself. A larger number is not a position or a
+// time of a real show; it gets the text that JavaScript gives it.
+const PLAIN_DIGITS_LIMIT = 1e15;
+
+/**
+ * Writes a whole number that is not negative, as text, into bytes.
+ * @param {Uint8Array} out
+ * @param {number} at the place of the first byte
+ * @param {number} value
+ * @returns {number} the place after the last byte
+ */
+function writeInteger(out, at, value) {
+  if (!(value < PLAIN_DIGITS_LIMIT)) {
+    const text = String(value);
+    for (let i = 0; i < text.length; i++) out[at++] = text.charCodeAt(i);
+    return at;
+  }
+  let digits = 1;
+  for (let rest = value; rest >= 10; rest = Math.floor(rest / 10)) digits++;
+  for (let i = digits - 1, rest = value; i >= 0; i--, rest = Math.floor(rest / 10)) out[at + i] = ZERO + (rest % 10);
+  return at + digits;
+}
+
+/**
+ * Writes a coordinate into bytes, with the same text as `meters`.
+ * @param {Uint8Array} out
+ * @param {number} at the place of the first byte
+ * @param {number} value meters
+ * @returns {number} the place after the last byte
+ */
+function writeMeters(out, at, value) {
+  const centimeters = Math.round(value * 100);
+  const size = Math.abs(centimeters);
+  const part = size % 100;
+  if (centimeters < 0) out[at++] = MINUS;
+  at = writeInteger(out, at, (size - part) / 100);
+  out[at++] = DOT;
+  out[at++] = ZERO + Math.floor(part / 10);
+  out[at++] = ZERO + (part % 10);
+  return at;
+}
+
 /**
  * The Skybrush CSV file of one drone: the header line, then one line per frame with the time in
- * milliseconds, the position in meters, and the light color from 0 to 255.
+ * milliseconds, the position in meters, and the light color from 0 to 255. The text is ASCII,
+ * so the function writes its bytes directly: a large show has millions of lines, and this is
+ * several times as fast as text that a ZIP file must then encode.
  * @param {ShowSamples} samples
  * @param {number} drone index
- * @returns {string}
+ * @returns {Uint8Array<ArrayBuffer>} the text of the file, one byte per character
  */
 export function skybrushCsv(samples, drone) {
   const { count, times, positions, colors } = samples;
-  const lines = [SKYBRUSH_CSV_HEADER];
-  times.forEach((time, frame) => {
-    const at = (frame * count + drone) * 3;
-    lines.push(
-      `${time},${meters(positions[at])},${meters(positions[at + 1])},${meters(positions[at + 2])},` +
-        `${colors[at]},${colors[at + 1]},${colors[at + 2]}`,
-    );
-  });
-  return `${lines.join('\n')}\n`;
+  let out = new Uint8Array(SKYBRUSH_CSV_HEADER.length + 1 + times.length * 48);
+  let at = 0;
+  for (let i = 0; i < SKYBRUSH_CSV_HEADER.length; i++) out[at++] = SKYBRUSH_CSV_HEADER.charCodeAt(i);
+  out[at++] = NEWLINE;
+  for (let frame = 0; frame < times.length; frame++) {
+    if (at + CSV_LINE_ROOM > out.length) {
+      const grown = new Uint8Array(out.length * 2 + CSV_LINE_ROOM);
+      grown.set(out.subarray(0, at));
+      out = grown;
+    }
+    const p = (frame * count + drone) * 3;
+    at = writeInteger(out, at, times[frame]);
+    out[at++] = COMMA;
+    at = writeMeters(out, at, positions[p]);
+    out[at++] = COMMA;
+    at = writeMeters(out, at, positions[p + 1]);
+    out[at++] = COMMA;
+    at = writeMeters(out, at, positions[p + 2]);
+    out[at++] = COMMA;
+    at = writeInteger(out, at, colors[p]);
+    out[at++] = COMMA;
+    at = writeInteger(out, at, colors[p + 1]);
+    out[at++] = COMMA;
+    at = writeInteger(out, at, colors[p + 2]);
+    out[at++] = NEWLINE;
+  }
+  // A view of the bytes, not a copy: the ZIP file copies them once more anyway.
+  return out.subarray(0, at);
 }
 
 /**
@@ -177,7 +251,6 @@ export function droneFileName(drone) {
  */
 export async function skybrushCsvZip(plan, fps, date) {
   const samples = sampleShow(plan, fps);
-  const encoder = new TextEncoder();
   /** @type {ZipEntry[]} */
   const files = [];
   // The browser compresses several files at the same time, which is about four times as fast as
@@ -185,7 +258,7 @@ export async function skybrushCsvZip(plan, fps, date) {
   for (let first = 0; first < samples.count; first += ZIP_BATCH) {
     const batch = [];
     for (let drone = first; drone < Math.min(samples.count, first + ZIP_BATCH); drone++) {
-      batch.push(zipEntry(droneFileName(drone), encoder.encode(skybrushCsv(samples, drone))));
+      batch.push(zipEntry(droneFileName(drone), skybrushCsv(samples, drone)));
     }
     files.push(...(await Promise.all(batch)));
   }
@@ -283,17 +356,19 @@ function centimeters(value) {
  */
 function vvizMove(samples, drone) {
   const { count, times, positions } = samples;
-  // VVIZ axes: X to the right of the audience, Y up, Z away from the audience.
   /** @param {number} frame @param {number} axis */
-  const value = (frame, axis) => positions[(frame * count + drone) * 3 + [0, 2, 1][axis]];
+  const value = (frame, axis) => positions[(frame * count + drone) * 3 + VVIZ_AXES[axis]];
   // A tolerance in each axis that keeps the distance within the position tolerance.
   const kept = keptSamples(times, 3, value, VVIZ_POSITION_TOLERANCE / Math.sqrt(3));
-  const home = [0, 1, 2].map((axis) => centimeters(value(0, axis)));
+  const home = [centimeters(value(0, 0)), centimeters(value(0, 1)), centimeters(value(0, 2))];
   const at = [...home];
   const traversal = [];
   for (let k = 1; k < kept.length; k++) {
-    const [from, to] = [kept[k - 1], kept[k]];
-    const [dx, dy, dz] = [0, 1, 2].map((axis) => centimeters(centimeters(value(to, axis)) - at[axis]));
+    const from = kept[k - 1];
+    const to = kept[k];
+    const dx = centimeters(centimeters(value(to, 0)) - at[0]);
+    const dy = centimeters(centimeters(value(to, 1)) - at[1]);
+    const dz = centimeters(centimeters(value(to, 2)) - at[2]);
     /** @type {{dx: number, dy: number, dz: number, dt?: number}} */
     const sample = { dx, dy, dz };
     if (to - from > 1) sample.dt = (times[to] - times[from]) / 1000;
@@ -304,6 +379,10 @@ function vvizMove(samples, drone) {
   }
   return { homeX: home[0], homeY: home[1], homeZ: home[2], agentTraversal: traversal };
 }
+
+// The axis of the simulator for each VVIZ axis: X to the right of the audience (x), Y up (z),
+// and Z away from the audience (y).
+const VVIZ_AXES = [0, 2, 1];
 
 /**
  * The light of one drone in a VVIZ file: its color at the start, and then its color at each
@@ -364,26 +443,48 @@ export function vvizShow(plan, colorRate) {
  * @property {Uint8Array<ArrayBuffer>} body the data as the ZIP file holds it
  */
 
-/** @type {Uint32Array | null} */
-let crcTable = null;
+/** Eight tables of 256 values each, for `crc32`. @type {Int32Array | null} */
+let crcTables = null;
 
 /**
- * The CRC-32 of data, as ZIP files use it (the polynomial 0xEDB88320).
+ * The CRC-32 of data, as ZIP files use it (the polynomial 0xEDB88320). It reads eight bytes at a
+ * time with eight tables (slicing by 8), which is several times as fast as one byte at a time.
  * @param {Uint8Array} data
  * @returns {number} an unsigned 32-bit number
  */
 export function crc32(data) {
-  if (!crcTable) {
-    crcTable = new Uint32Array(256);
+  if (!crcTables) {
+    crcTables = new Int32Array(8 * 256);
     for (let n = 0; n < 256; n++) {
       let c = n;
       for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      crcTable[n] = c >>> 0;
+      crcTables[n] = c;
+    }
+    // Table k gives the change of a byte that is k more bytes back.
+    for (let k = 1; k < 8; k++) {
+      for (let n = 0; n < 256; n++) {
+        const c = crcTables[(k - 1) * 256 + n];
+        crcTables[k * 256 + n] = (c >>> 8) ^ crcTables[c & 0xff];
+      }
     }
   }
-  let crc = 0xffffffff;
-  for (let i = 0; i < data.length; i++) crc = crcTable[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
+  const t = crcTables;
+  let crc = -1;
+  let i = 0;
+  for (const end = data.length - 7; i < end; i += 8) {
+    const low = crc ^ (data[i] | (data[i + 1] << 8) | (data[i + 2] << 16) | (data[i + 3] << 24));
+    crc =
+      t[1792 + (low & 0xff)] ^
+      t[1536 + ((low >>> 8) & 0xff)] ^
+      t[1280 + ((low >>> 16) & 0xff)] ^
+      t[1024 + (low >>> 24)] ^
+      t[768 + data[i + 4]] ^
+      t[512 + data[i + 5]] ^
+      t[256 + data[i + 6]] ^
+      t[data[i + 7]];
+  }
+  for (; i < data.length; i++) crc = t[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
+  return ~crc >>> 0;
 }
 
 /**

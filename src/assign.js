@@ -11,6 +11,9 @@ const COARSE_SHARE = 0.25;
 // the lists, and those need not be spread. Below this share of the drones, a coarse to fine
 // solve starts instead.
 const WARM_MIN_SHARE = 0.75;
+// A warm start that leaves more than this share of the drones free after the cheap steps is
+// a poor start too, for example after a large turn of a shape. The solver then starts cold.
+const WARM_MAX_FREE = 0.5;
 
 /**
  * An optimal assignment, with the column prices that prove it optimal.
@@ -41,6 +44,19 @@ const WARM_TOLERANCE = 1e-10;
  * @returns {Solution}
  */
 export function solveAssignment(cost, n, warm = null) {
+  return /** @type {Solution} */ (solve(cost, n, warm, n));
+}
+
+/**
+ * The solver of `solveAssignment`. It can give up on a poor warm start.
+ * @param {Float64Array} cost
+ * @param {number} n
+ * @param {Solution | null} warm
+ * @param {number} giveUpAbove the solver gives up when more rows than this are still free
+ *   after the cheap steps
+ * @returns {Solution | null} null when the solver gives up
+ */
+function solve(cost, n, warm, giveUpAbove) {
   // A start with a price that is not a number could keep a pair that is not optimal.
   if (warm && !warm.price.every(Number.isFinite)) warm = null;
   const columnOfRow = new Int32Array(n).fill(-1);
@@ -92,59 +108,12 @@ export function solveAssignment(cost, n, warm = null) {
         if (smallest < Infinity) price[own] -= smallest;
       }
     }
-
-    // Step 3, augmenting row reduction, two passes. Each free row takes its best column
-    // and lowers the price of that column to the level of its second-best column.
-    // The row that had the column before becomes free.
-    for (let pass = 0; pass < 2; pass++) {
-      const previousCount = freeCount;
-      freeCount = 0;
-      let next = 0;
-      // A row that loses its column can go back in the queue of this pass.
-      // The budget stops endless back and forth when costs differ only by rounding error.
-      let budget = previousCount * 16;
-      while (next < previousCount) {
-        const row = free[next++];
-        const offset = row * n;
-        let best = cost[offset] - price[0];
-        let bestColumn = 0;
-        let second = Infinity;
-        let secondColumn = -1;
-        for (let column = 1; column < n; column++) {
-          const reduced = cost[offset + column] - price[column];
-          if (reduced < second) {
-            if (reduced >= best) {
-              second = reduced;
-              secondColumn = column;
-            } else {
-              second = best;
-              secondColumn = bestColumn;
-              best = reduced;
-              bestColumn = column;
-            }
-          }
-        }
-
-        let column = bestColumn;
-        let previousRow = rowOfColumn[column];
-        const lowered = price[column] - (second - best);
-        const lowers = lowered < price[column];
-        if (lowers) {
-          price[column] = lowered;
-        } else if (previousRow >= 0 && secondColumn >= 0) {
-          // The two best columns tie, and the best one is taken. Use the second one.
-          column = secondColumn;
-          previousRow = rowOfColumn[column];
-        }
-        columnOfRow[row] = column;
-        rowOfColumn[column] = row;
-        if (previousRow >= 0) {
-          if (lowers && budget-- > 0) free[--next] = previousRow;
-          else free[freeCount++] = previousRow;
-        }
-      }
-    }
   }
+
+  // Step 3, augmenting row reduction, also after a warm start: it assigns most of the free rows
+  // much faster than the shortest-path search of step 4.
+  freeCount = reduceRows(cost, n, price, columnOfRow, rowOfColumn, free, freeCount);
+  if (freeCount > giveUpAbove) return null;
 
   // Step 4, augmentation. For each row that is still free, find the cheapest chain of swaps
   // that ends at a free column (a shortest-path search), then apply the chain.
@@ -236,6 +205,75 @@ export function solveAssignment(cost, n, warm = null) {
 }
 
 /**
+ * Augmenting row reduction, two passes. Each free row takes its best column and lowers the
+ * price of that column to the level of its second-best column. The row that had the column
+ * before becomes free. Each assigned row keeps the smallest reduced cost of its row at its own
+ * column, as step 4 needs: a lower price only makes a column more expensive for the other rows.
+ * @param {Float64Array} cost
+ * @param {number} n
+ * @param {Float64Array} price changed by this function
+ * @param {Int32Array} columnOfRow changed by this function
+ * @param {Int32Array} rowOfColumn changed by this function
+ * @param {Int32Array} free the free rows; this function replaces them with the rows that stay free
+ * @param {number} freeCount number of free rows
+ * @returns {number} number of rows that stay free
+ */
+function reduceRows(cost, n, price, columnOfRow, rowOfColumn, free, freeCount) {
+  // With one column there is no second-best column, and step 4 assigns the row.
+  if (n < 2) return freeCount;
+  for (let pass = 0; pass < 2; pass++) {
+    const previousCount = freeCount;
+    freeCount = 0;
+    let next = 0;
+    // A row that loses its column can go back in the queue of this pass.
+    // The budget stops endless back and forth when costs differ only by rounding error.
+    let budget = previousCount * 16;
+    while (next < previousCount) {
+      const row = free[next++];
+      const offset = row * n;
+      let best = cost[offset] - price[0];
+      let bestColumn = 0;
+      let second = Infinity;
+      let secondColumn = -1;
+      for (let column = 1; column < n; column++) {
+        const reduced = cost[offset + column] - price[column];
+        if (reduced < second) {
+          if (reduced >= best) {
+            second = reduced;
+            secondColumn = column;
+          } else {
+            second = best;
+            secondColumn = bestColumn;
+            best = reduced;
+            bestColumn = column;
+          }
+        }
+      }
+
+      let column = bestColumn;
+      let previousRow = rowOfColumn[column];
+      const lowered = price[column] - (second - best);
+      const lowers = lowered < price[column];
+      if (lowers) {
+        price[column] = lowered;
+      } else if (previousRow >= 0 && secondColumn >= 0) {
+        // The two best columns tie, and the best one is taken. Use the second one.
+        column = secondColumn;
+        previousRow = rowOfColumn[column];
+      }
+      columnOfRow[row] = column;
+      rowOfColumn[column] = row;
+      if (previousRow >= 0) {
+        columnOfRow[previousRow] = -1;
+        if (lowers && budget-- > 0) free[--next] = previousRow;
+        else free[freeCount++] = previousRow;
+      }
+    }
+  }
+  return freeCount;
+}
+
+/**
  * Sets up a warm start: the pairs, prices, and free rows from an earlier solution.
  * @param {Float64Array} cost
  * @param {number} n
@@ -319,9 +357,12 @@ function warmStart(cost, n, warm, price, columnOfRow, rowOfColumn, free) {
  */
 export function assignTargets(starts, targets, count, warm = null) {
   if (warm && warm.columnOfRow.length < count * WARM_MIN_SHARE) warm = null;
-  if (warm || count < COARSE_TO_FINE_MIN) {
-    return solveAssignment(costMatrix(starts, targets, count, null, null), count, warm);
+  const direct = warm || count < COARSE_TO_FINE_MIN ? costMatrix(starts, targets, count, null, null) : null;
+  if (direct && warm) {
+    const solution = solve(direct, count, warm, count * WARM_MAX_FREE);
+    if (solution) return solution;
   }
+  if (direct && count < COARSE_TO_FINE_MIN) return solveAssignment(direct, count);
   // In farthest point order, the first drones and the first targets of the lists are a
   // spread sample of all of them.
   const rows = farthestPointOrder(starts, count);

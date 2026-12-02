@@ -370,8 +370,12 @@ export function curvePicks(points, count) {
 /**
  * Moves picks on a surface apart: farthest point optimization on the cloud. Each pick in
  * turn moves to the point near it that is farthest from all other picks, if that point is
- * farther than its place now. A move never brings two picks closer than the smallest
- * spacing before it, so the smallest spacing can only grow.
+ * farther than its place now. Of points at the same distance, the one with the lowest index
+ * wins. A move never brings two picks closer than the smallest spacing before it, so the
+ * smallest spacing can only grow.
+ *
+ * A pick that stayed in place stays in place until a pick near it moves, so a pass skips it
+ * until then. Most picks stop moving after a few passes.
  *
  * The picks stay points of the cloud, and no two picks share a point.
  * @param {Float32Array} points xyz per point of the cloud
@@ -393,56 +397,94 @@ export function relaxPicks(points, picks) {
   const sight = spacing * 2;
   const sightSquared = sight * sight;
 
-  const cloud = cellHash(reach, total);
-  for (let i = 0; i < total; i++) cloud.add(i, points[i * 3], points[i * 3 + 1], points[i * 3 + 2]);
+  const cloud = sortedCells(points, total, reach);
+  const { start, order, sorted } = cloud;
 
   // The picks near the pick that moves: every pick that can be the nearest pick of a place
   // that the moving pick looks at. Positions, xyz per pick.
   const local = new Float64Array(count * 3);
+  // The squared distance of each of those picks from the moving pick.
+  const localDistance = new Float64Array(count);
+  // The number of the last gather that found each pick.
+  const seen = new Uint32Array(count);
+  let visit = 0;
   // Picks within this distance of a pick are near it.
   const gatherSquared = (sight + reach) ** 2;
-  const gather = cellHash(sight + reach, count);
+  // The cells are a little larger than that distance, so that rounding cannot put two near
+  // picks two cells apart.
+  const gather = cellHash((sight + reach) * GATHER_ROOM, count);
   for (let k = 0; k < count; k++) {
     const p = result[k] * 3;
     gather.add(k, points[p], points[p + 1], points[p + 2]);
   }
+  // 1 for a pick that stayed in place, while no pick near it has moved since.
+  const settled = new Uint8Array(count);
+
+  /**
+   * Marks the picks near a place as not settled, after a pick left the place or came to it.
+   * @param {number} x @param {number} y @param {number} z
+   */
+  const unsettle = (x, y, z) => {
+    gather.near(x, y, z, (m) => {
+      const p = result[m] * 3;
+      const dx = points[p] - x;
+      const dy = points[p + 1] - y;
+      const dz = points[p + 2] - z;
+      if (dx * dx + dy * dy + dz * dz <= gatherSquared) settled[m] = 0;
+    });
+  };
 
   for (let pass = 0; pass < RELAX_PASSES; pass++) {
     let moved = 0;
     for (let k = 0; k < count; k++) {
+      if (settled[k]) continue;
       const here = result[k];
       const hx = points[here * 3];
       const hy = points[here * 3 + 1];
       const hz = points[here * 3 + 2];
       let near = 0;
+      // Two cells can share a list of the hash, so a pick can come twice. Each one counts once.
+      visit++;
       gather.near(hx, hy, hz, (j) => {
-        if (j === k) return;
+        if (j === k || seen[j] === visit) return;
+        seen[j] = visit;
         const p = result[j] * 3;
         const dx = points[p] - hx;
         const dy = points[p + 1] - hy;
         const dz = points[p + 2] - hz;
-        if (dx * dx + dy * dy + dz * dz > gatherSquared) return;
-        local[near * 3] = points[p];
-        local[near * 3 + 1] = points[p + 1];
-        local[near * 3 + 2] = points[p + 2];
-        near++;
+        const distance = dx * dx + dy * dy + dz * dz;
+        if (distance > gatherSquared) return;
+        // Insertion sort, nearest first: a place near this pick is most often too close to
+        // one of its nearest neighbors, so the search below stops after a check or two.
+        let at = near++;
+        for (; at > 0 && localDistance[at - 1] > distance; at--) {
+          localDistance[at] = localDistance[at - 1];
+          local[at * 3] = local[at * 3 - 3];
+          local[at * 3 + 1] = local[at * 3 - 2];
+          local[at * 3 + 2] = local[at * 3 - 1];
+        }
+        localDistance[at] = distance;
+        local[at * 3] = points[p];
+        local[at * 3 + 1] = points[p + 1];
+        local[at * 3 + 2] = points[p + 2];
       });
+      const end = near * 3;
 
       /**
        * Squared distance from a place to the nearest other pick, up to `sightSquared`.
-       * The search stops early when the distance is not more than `floor`.
+       * The search stops early at a distance below `floor`: the place then loses.
        * @param {number} x @param {number} y @param {number} z @param {number} floor
        */
       const nearestPick = (x, y, z, floor) => {
         let nearest = sightSquared;
-        for (let j = 0; j < near * 3; j += 3) {
+        for (let j = 0; j < end; j += 3) {
           const dx = local[j] - x;
           const dy = local[j + 1] - y;
           const dz = local[j + 2] - z;
           const distance = dx * dx + dy * dy + dz * dz;
           if (distance < nearest) {
             nearest = distance;
-            if (nearest <= floor) break;
+            if (nearest < floor) break;
           }
         }
         return nearest;
@@ -450,30 +492,91 @@ export function relaxPicks(points, picks) {
 
       let best = nearestPick(hx, hy, hz, -1);
       let bestPoint = here;
-      cloud.near(hx, hy, hz, (i) => {
-        const x = points[i * 3];
-        const y = points[i * 3 + 1];
-        const z = points[i * 3 + 2];
-        const dx = x - hx;
-        const dy = y - hy;
-        const dz = z - hz;
-        if (dx * dx + dy * dy + dz * dz > reachSquared) return;
-        const distance = nearestPick(x, y, z, best);
-        // A tie keeps the place, or the point with the lower index.
-        if (distance > best || (distance === best && bestPoint !== here && i < bestPoint)) {
-          best = distance;
-          bestPoint = i;
+      const cx = cloud.cell(hx);
+      const cy = cloud.cell(hy);
+      const cz = cloud.cell(hz);
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oy = -1; oy <= 1; oy++) {
+          for (let oz = -1; oz <= 1; oz++) {
+            const bucket = cloud.bucket(cx + ox, cy + oy, cz + oz);
+            for (let s = start[bucket]; s < start[bucket + 1]; s++) {
+              const x = sorted[s * 3];
+              const y = sorted[s * 3 + 1];
+              const z = sorted[s * 3 + 2];
+              const dx = x - hx;
+              const dy = y - hy;
+              const dz = z - hz;
+              if (dx * dx + dy * dy + dz * dz > reachSquared) continue;
+              const distance = nearestPick(x, y, z, best);
+              const i = order[s];
+              // A tie keeps the place, or the point with the lower index.
+              if (distance > best || (distance === best && bestPoint !== here && i < bestPoint)) {
+                best = distance;
+                bestPoint = i;
+              }
+            }
+          }
         }
-      });
-      if (bestPoint === here) continue;
+      }
+      if (bestPoint === here) {
+        settled[k] = 1;
+        continue;
+      }
       result[k] = bestPoint;
       gather.remove(k);
       gather.add(k, points[bestPoint * 3], points[bestPoint * 3 + 1], points[bestPoint * 3 + 2]);
+      // The picks near the old place and near the new place have a new neighbor, or lost one.
+      unsettle(hx, hy, hz);
+      unsettle(points[bestPoint * 3], points[bestPoint * 3 + 1], points[bestPoint * 3 + 2]);
       moved++;
     }
     if (moved === 0) break;
   }
   return result;
+}
+
+// The cells of the hash that finds the picks near a pick are this much larger than the
+// distance that it looks.
+const GATHER_ROOM = 1.001;
+
+/**
+ * Points sorted by the cells of a grid in space, for a search that reads the points of a cell
+ * in one run of memory. The cells and their hash are the same as those of `cellHash`.
+ * @param {Float32Array} points xyz per point
+ * @param {number} total number of points
+ * @param {number} cellSize edge length of a cell
+ */
+function sortedCells(points, total, cellSize) {
+  let size = 64;
+  while (size < total * 2) size *= 2;
+  const mask = size - 1;
+  /** @param {number} cx @param {number} cy @param {number} cz */
+  const bucket = (cx, cy, cz) =>
+    (Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) & mask;
+  /** @param {number} value */
+  const cell = (value) => Math.floor(value / cellSize);
+
+  const bucketOf = new Int32Array(total);
+  // start[b] to start[b + 1] are the places of the points of bucket b in the sorted lists.
+  const start = new Int32Array(size + 1);
+  for (let i = 0; i < total; i++) {
+    const b = bucket(cell(points[i * 3]), cell(points[i * 3 + 1]), cell(points[i * 3 + 2]));
+    bucketOf[i] = b;
+    start[b + 1]++;
+  }
+  for (let b = 0; b < size; b++) start[b + 1] += start[b];
+  const fill = start.slice(0, size);
+  // The index of each point in the sorted lists, and its position.
+  const order = new Int32Array(total);
+  const sorted = new Float32Array(total * 3);
+  for (let i = 0; i < total; i++) {
+    const s = fill[bucketOf[i]]++;
+    order[s] = i;
+    sorted[s * 3] = points[i * 3];
+    sorted[s * 3 + 1] = points[i * 3 + 1];
+    sorted[s * 3 + 2] = points[i * 3 + 2];
+  }
+  return { start, order, sorted, bucket, cell };
 }
 
 /**
@@ -520,13 +623,70 @@ function typicalSpacing(points, picks) {
   }
 }
 
+// Below this many points, `closestSpacing` checks every pair. A grid costs more than it saves.
+const SPACING_GRID_MIN = 64;
+// The grid search of `closestSpacing` trusts a distance below this share of its cell size. A
+// pair at about one cell size can fall two cells apart by rounding, so the margin covers it.
+const SPACING_GRID_TRUST = 0.999;
+
 /**
  * Smallest distance between any two points.
+ *
+ * The points go into the cells of a grid. Two points closer than the cell size are in the same
+ * cell or in cells side by side, so the search checks only those pairs. When the closest pair
+ * that it finds is not closer than the cell size, a closer pair could be farther apart in the
+ * grid, so the search starts again with that distance as the cell size. The result is the
+ * same as a check of every pair.
  * @param {Float32Array} points xyz per point
  * @param {number} count number of points to check, from the start of the array
  * @returns {number} Infinity when there are fewer than two points
  */
 export function closestSpacing(points, count) {
+  if (count < SPACING_GRID_MIN) return closestSpacingOfAllPairs(points, count);
+  const low = [Infinity, Infinity, Infinity];
+  const high = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < count * 3; i++) {
+    const axis = i % 3;
+    if (points[i] < low[axis]) low[axis] = points[i];
+    if (points[i] > high[axis]) high[axis] = points[i];
+  }
+  const diagonal = Math.hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]);
+  // All points at one place, or a value that is not a number.
+  if (!(diagonal > 0 && diagonal < Infinity)) return closestSpacingOfAllPairs(points, count);
+  // About the spacing of points on a surface. A guess that is too small only costs a second search.
+  let cellSize = diagonal / Math.sqrt(count);
+  for (;;) {
+    const hash = cellHash(cellSize, count);
+    let smallest = Infinity;
+    // Each point meets the points before it, so each pair counts once. The offset is the later
+    // point minus the earlier one, as in the check of every pair, so the result is the same.
+    for (let i = 0; i < count; i++) {
+      const x = points[i * 3];
+      const y = points[i * 3 + 1];
+      const z = points[i * 3 + 2];
+      hash.near(x, y, z, (j) => {
+        const dx = x - points[j * 3];
+        const dy = y - points[j * 3 + 1];
+        const dz = z - points[j * 3 + 2];
+        const distance = dx * dx + dy * dy + dz * dz;
+        if (distance < smallest) smallest = distance;
+      });
+      hash.add(i, x, y, z);
+    }
+    const trusted = SPACING_GRID_TRUST * cellSize;
+    if (smallest <= trusted * trusted) return Math.sqrt(smallest);
+    // Twice the distance found, so the next search surely trusts the pair that it finds.
+    cellSize = smallest < Infinity ? 2 * Math.sqrt(smallest) : cellSize * 2;
+  }
+}
+
+/**
+ * Smallest distance between any two points, from a check of every pair.
+ * @param {Float32Array} points xyz per point
+ * @param {number} count number of points to check, from the start of the array
+ * @returns {number} Infinity when there are fewer than two points
+ */
+function closestSpacingOfAllPairs(points, count) {
   let smallest = Infinity;
   for (let i = 0; i < count; i++) {
     const x = points[i * 3];

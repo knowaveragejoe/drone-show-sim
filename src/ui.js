@@ -293,6 +293,8 @@ export function createUi(actions) {
   const playLabel = byId('play-label');
   const scrub = /** @type {HTMLInputElement} */ (byId('scrub'));
   const time = byId('time');
+  /** The time that the scrubber shows, to set it only when it changes. */
+  let shownTime = NaN;
   play.addEventListener('click', actions.togglePlay);
   byId('previous-formation').addEventListener('click', () => actions.jump(-1));
   byId('next-formation').addEventListener('click', () => actions.jump(1));
@@ -477,6 +479,8 @@ export function createUi(actions) {
     showPaths.show(view.showPaths);
     showVolume.show(view.showVolume);
     scrub.max = String(plan.total);
+    // A new maximum can move the thumb, so the next frame sets the value again.
+    shownTime = NaN;
     timeline.show(state, plan, view);
   }
 
@@ -487,11 +491,19 @@ export function createUi(actions) {
    * @param {Float32Array} positions position of each drone at the view time, xyz
    */
   function showFrame(plan, view, positions) {
-    scrub.value = String(view.time);
-    time.textContent = `${clock(view.time)} / ${clock(plan.total)}`;
-    play.dataset.playing = String(view.playing);
-    playLabel.textContent = view.playing ? 'Pause' : 'Play';
+    // The drone list reads the layout, so it goes first: a read after a write makes the
+    // browser lay out the page at once, in the middle of the frame.
     droneList.show(plan, view, positions);
+    // A write of the same value still makes the browser lay out and paint again, so each
+    // write happens only when the value changes.
+    if (view.time !== shownTime) {
+      scrub.value = String(view.time);
+      shownTime = view.time;
+    }
+    setText(time, `${clock(view.time)} / ${clock(plan.total)}`);
+    const playing = String(view.playing);
+    if (play.dataset.playing !== playing) play.dataset.playing = playing;
+    setText(playLabel, view.playing ? 'Pause' : 'Play');
     const looping = view.loop ? view.loop.step : -1;
     flightPreview.show(looping === flightStep);
     landingPreview.show(looping >= 0 && looping === landingStep);
@@ -711,6 +723,16 @@ function wireFolds() {
       }
     });
   }
+}
+
+/**
+ * Sets the text of an element when it changes. A new text, even the same one, makes the
+ * browser lay out and paint the element again.
+ * @param {Element} node
+ * @param {string} text
+ */
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
 }
 
 /**
@@ -1144,12 +1166,18 @@ function buildDroneList(container, onSelect) {
   function show(plan, view, positions) {
     redraw = () => show(plan, view, positions);
     selected = view.selected;
-    body.style.height = `${plan.count * rowHeight}px`;
+    // Read the layout before any write, so the browser does not lay out the page twice.
+    const height = container.clientHeight;
+    // A hidden list shows no rows. `opened` and the resize observer draw it when it shows.
+    if (height === 0) return;
+    const scrollTop = container.scrollTop;
+    const bodyHeight = `${plan.count * rowHeight}px`;
+    if (body.style.height !== bodyHeight) body.style.height = bodyHeight;
 
     // The sticky header covers the top of the box, and the body starts below the header,
     // so the first row in view is at the scroll offset.
-    const first = Math.floor(container.scrollTop / rowHeight);
-    const visible = Math.ceil(container.clientHeight / rowHeight) + 1;
+    const first = Math.floor(scrollTop / rowHeight);
+    const visible = Math.ceil(height / rowHeight) + 1;
     const last = Math.min(plan.count, first + visible);
     while (rows.length < last - first) {
       const row = element('div', 'drone-row');
@@ -1160,17 +1188,21 @@ function buildDroneList(container, onSelect) {
 
     rows.forEach((row, slot) => {
       const drone = first + slot;
-      row.hidden = drone >= last;
-      if (row.hidden) return;
-      row.dataset.drone = String(drone);
-      row.style.transform = `translateY(${drone * rowHeight}px)`;
+      const hidden = drone >= last;
+      if (row.hidden !== hidden) row.hidden = hidden;
+      if (hidden) return;
+      const id = String(drone);
+      if (row.dataset.drone !== id) {
+        row.dataset.drone = id;
+        row.style.transform = `translateY(${drone * rowHeight}px)`;
+      }
       row.classList.toggle('selected', drone === view.selected);
       const cells = row.children;
-      cells[0].textContent = String(drone + 1);
-      cells[1].textContent = positions[drone * 3].toFixed(1);
-      cells[2].textContent = positions[drone * 3 + 1].toFixed(1);
-      cells[3].textContent = positions[drone * 3 + 2].toFixed(1);
-      cells[4].textContent = speedAt(plan, drone, view.time).toFixed(1);
+      setText(cells[0], String(drone + 1));
+      setText(cells[1], positions[drone * 3].toFixed(1));
+      setText(cells[2], positions[drone * 3 + 1].toFixed(1));
+      setText(cells[3], positions[drone * 3 + 2].toFixed(1));
+      setText(cells[4], speedAt(plan, drone, view.time).toFixed(1));
     });
   }
 
