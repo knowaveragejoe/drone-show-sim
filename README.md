@@ -28,12 +28,12 @@ Open `http://localhost:8000/`. The browser must support WebGL2.
 | Drag in the 3D view | Orbit |
 | Right-drag or Shift-drag | Pan |
 | Wheel | Zoom |
-| Click a drone or a row of the drone list | Select that drone |
+| Click a drone or a row of the drone list | Select that drone, and show its card |
 | Click a storyboard row or a hold block of the timeline | Select that formation |
 | Click a flight block of the timeline | Preview that flight: it plays again and again |
 | Drag the grip (six dots) of a storyboard row | Move that formation to a new place |
 | Click a problem in the Checks panel | Show it: the timeline moves to it, and its drones get amber rings |
-| Click empty space, or Escape | Clear the selection |
+| Click empty space, Escape, or the × of the drone card | Clear the selection |
 | Space | Play or pause |
 | Left and right arrow keys | Jump to the previous or the next formation |
 | Ctrl+Z, or ⌘Z on a Mac | Undo |
@@ -46,7 +46,7 @@ On a phone or a tablet:
 | Drag with one finger in the 3D view | Orbit |
 | Pinch with two fingers | Zoom |
 | Drag with two fingers | Pan |
-| Tap a drone | Select that drone |
+| Tap a drone | Select that drone, and show its card |
 | Drag the grip (six dots) of a storyboard row | Move that formation to a new place |
 | Tap the (?) beside a label | Show what that setting does. On a computer, the tooltip of the row shows the same text. |
 
@@ -69,6 +69,7 @@ The 3D view shows the show at night over a field, with stars, hills on the horiz
 
 **Showtime** plays the whole show full screen, as a person in the crowd sees it. The camera stands in the crowd and follows the show. Space, a click, or a tap pauses and plays. Escape or the cross button at the top right goes back to the editor. On an iPhone, Safari does not allow full screen for a page, so Showtime fills the window.
 The Checks panel at the top right shows the show duration, the drones outside the flight volume, the lowest target, the closest approach in flight, and the peak speed. It lists each problem in words; a click on a problem moves the timeline to it and puts an amber ring on each drone that causes it. A click on its status line folds the panel.
+The drone card under it shows the selected drone as the show plays: what it does (for example "Holding in Formation 2: Heart" or "Lifting off to the hover layer"), its position, height, speed, light color and brightness, and the grid cells that it lifts off from and lands on. On a phone the card is a strip at the bottom of the 3D view; with the sheet at half, it shows only the drone and what it does.
 
 The timeline strip under the 3D view shows the whole show: one block per flight and one per hold. Drag the playhead to move through the show. The buttons next to Play jump to the previous or the next formation, and the list at the right end sets the playback speed: 0.5×, 1×, 2×, or 4×.
 

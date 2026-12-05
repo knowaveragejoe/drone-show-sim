@@ -67,23 +67,44 @@
         </button>
       </div>
 
-      <details id="checks" class="hud" open>
-        <summary>
-          <span id="checks-status" class="status-dot"></span>
-          <span id="checks-summary"></span>
-          <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
-        </summary>
-        <div class="checks-body">
+      <!-- The Checks panel and, under it, the card of the selected drone. -->
+      <div id="view-side">
+        <details id="checks" class="hud" open>
+          <summary>
+            <span id="checks-status" class="status-dot"></span>
+            <span id="checks-summary"></span>
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+          </summary>
+          <div class="checks-body">
+            <dl>
+              <div title="The time from the start of the takeoff to the end of the show: the end of the landing, or the end of the last hold when the fleet does not land."><dt>Show duration</dt><dd><output id="duration"></output></dd></div>
+              <div title="The number of drones that leave the flight volume at some time in the show. A safe show has none."><dt>Drones outside volume</dt><dd><output id="outside"></output></dd></div>
+              <div title="The height of the lowest drone of any formation, at any time in its hold. Red when it is below the ground."><dt>Lowest target</dt><dd><output id="lowest"></output></dd></div>
+              <div title="The smallest distance between two drones in any flight. A height difference counts as less when the vertical spacing is larger than the minimum spacing, so this distance compares with the minimum spacing."><dt>Closest approach in flight</dt><dd><output id="approach"></output></dd></div>
+              <div title="The fastest speed of any drone in the show, in a flight or in a hold."><dt>Peak speed</dt><dd><output id="peak-speed"></output></dd></div>
+            </dl>
+            <ul id="checks-problems" hidden></ul>
+          </div>
+        </details>
+        <section id="drone-card" class="hud" aria-labelledby="drone-card-title" hidden>
+          <header>
+            <span id="drone-card-swatch" aria-hidden="true"></span>
+            <h2 id="drone-card-title"></h2>
+            <button id="drone-card-close" type="button" class="icon" title="Clear the selection (Esc)" aria-label="Clear the selection">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+          </header>
+          <p id="drone-card-activity"></p>
           <dl>
-            <div title="The time from the start of the takeoff to the end of the show: the end of the landing, or the end of the last hold when the fleet does not land."><dt>Show duration</dt><dd><output id="duration"></output></dd></div>
-            <div title="The number of drones that leave the flight volume at some time in the show. A safe show has none."><dt>Drones outside volume</dt><dd><output id="outside"></output></dd></div>
-            <div title="The height of the lowest drone of any formation, at any time in its hold. Red when it is below the ground."><dt>Lowest target</dt><dd><output id="lowest"></output></dd></div>
-            <div title="The smallest distance between two drones in any flight. A height difference counts as less when the vertical spacing is larger than the minimum spacing, so this distance compares with the minimum spacing."><dt>Closest approach in flight</dt><dd><output id="approach"></output></dd></div>
-            <div title="The fastest speed of any drone in the show, in a flight or in a hold."><dt>Peak speed</dt><dd><output id="peak-speed"></output></dd></div>
+            <div title="Where the drone is now: x to the right of the audience, y away from the audience, both from the middle of the takeoff grid."><dt>Position</dt><dd><output id="drone-card-position"></output></dd></div>
+            <div title="The height of the drone above the ground now."><dt>Height</dt><dd><output id="drone-card-height"></output></dd></div>
+            <div title="The speed of the drone now."><dt>Speed</dt><dd><output id="drone-card-speed"></output></dd></div>
+            <div title="The color of the light and its brightness now. The dot shows the light as the audience sees it. The 3D view draws the selected drone white, so that it stands out. Above 100% is the flash of a starburst or the spark of a dissolve."><dt>Light</dt><dd><output id="drone-card-light"></output></dd></div>
+            <div title="The cell of the takeoff grid that the drone lifts off from. Row 1 is the row nearest the audience, and column 1 is on the left as the audience sees it."><dt>Takeoff cell</dt><dd><output id="drone-card-takeoff"></output></dd></div>
+            <div title="The cell of the takeoff grid that the drone lands on. It can be another cell than the one that it lifts off from."><dt>Landing cell</dt><dd><output id="drone-card-landing"></output></dd></div>
           </dl>
-          <ul id="checks-problems" hidden></ul>
-        </div>
-      </details>
+        </section>
+      </div>
 
       <p id="view-busy" class="hud" role="status" hidden></p>
 

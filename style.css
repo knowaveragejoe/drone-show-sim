@@ -529,14 +529,43 @@ output.warn {
   width: 190px;
 }
 
-#checks {
+/* The top right corner: the Checks panel and, under it, the card of the selected drone. */
+#view-side {
+  position: absolute;
   top: 12px;
   right: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
   width: 252px;
+  /* The stack keeps 8 px from the bottom of the view. */
+  max-height: calc(100% - 20px);
+  /* Clicks between the panels reach the 3D view. */
+  pointer-events: none;
+}
+
+#view-side > .hud {
+  position: relative;
+  width: 100%;
+  pointer-events: auto;
+}
+
+#view-side > #checks {
+  flex: none;
+}
+
+/* In a short view, the drone card gets the room that is left, and scrolls. */
+#view-side > #drone-card {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+#checks {
   font-size: 12px;
 }
 
-#checks:not([open]) {
+#view-side > #checks:not([open]) {
   width: auto;
 }
 
@@ -583,13 +612,15 @@ output.warn {
   box-shadow: 0 0 6px var(--warn);
 }
 
-#checks dl {
+#checks dl,
+#drone-card dl {
   display: grid;
   gap: 3px;
   margin: 0;
 }
 
-#checks dl div {
+#checks dl div,
+#drone-card dl div {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -597,7 +628,8 @@ output.warn {
   gap: 0 12px;
 }
 
-#checks dt {
+#checks dt,
+#drone-card dt {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -605,19 +637,66 @@ output.warn {
 }
 
 /* The explanation of a readout takes a line of its own, under the readout. */
-#checks dd.help-text {
+#checks dd.help-text,
+#drone-card dd.help-text {
   flex-basis: 100%;
   margin: 3px 0;
   padding: 6px 8px;
   font-size: 12px;
 }
 
-#checks .help-button {
+#checks .help-button,
+#drone-card .help-button {
   margin: -2px 0;
 }
 
-#checks dd {
+#checks dd,
+#drone-card dd {
   margin: 0;
+}
+
+/* The card of the selected drone: its number, what it does, and its readouts. */
+#drone-card {
+  padding: 8px 12px 10px;
+  font-size: 12px;
+}
+
+#drone-card header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The light of the drone as the audience sees it. The script sets its color. */
+#drone-card-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+
+#drone-card-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#drone-card-close {
+  width: 24px;
+  height: 24px;
+  margin: -4px -6px -4px auto;
+}
+
+#drone-card-activity {
+  margin: 4px 0 8px;
+  color: var(--text);
+}
+
+#drone-card output {
+  font-variant-numeric: tabular-nums;
 }
 
 #checks-problems {
@@ -1696,11 +1775,13 @@ button.preview[aria-pressed="true"] {
     left: 10px;
   }
 
-  /* The checks sit under the view buttons, which can take the width of the view. */
-  #checks {
+  /* The checks and the drone card sit under the view buttons, which can take the width of
+     the view. */
+  #view-side {
     top: 58px;
     right: 10px;
     width: min(252px, calc(100% - 20px));
+    max-height: calc(100% - 66px);
   }
 
   #view-busy {
@@ -1711,6 +1792,23 @@ button.preview[aria-pressed="true"] {
     right: 12px;
     bottom: 8px;
     left: 12px;
+  }
+}
+
+/* A phone on its side: the view is too short for the readouts of the drone card. At half,
+   the view is a thin strip, too small for the card. */
+@media (max-width: 720px) and (max-height: 560px) {
+  #drone-card dl,
+  body[data-sheet="half"] #drone-card {
+    display: none;
+  }
+}
+
+/* A narrow or short view: the hint can run under the drone card, so it hides while the card
+   shows. A user who has selected a drone knows the hint already. */
+@media (max-width: 1000px), (max-height: 500px) {
+  #viewport:has(#drone-card:not([hidden])) #view-hint {
+    display: none;
   }
 }
 
@@ -1823,11 +1921,79 @@ button.preview[aria-pressed="true"] {
     grid-template-rows: minmax(0, 1fr);
   }
 
-  /* A full sheet leaves a strip of the view, too small for the hint and the checks. */
+  /* A full sheet leaves a strip of the view, too small for the hint, the checks, and the
+     drone card. */
   body[data-sheet="full"] #view-hint,
-  body[data-sheet="full"] #checks {
+  body[data-sheet="full"] #checks,
+  body[data-sheet="full"] #drone-card {
     display: none;
   }
+
+  /* The Checks panel stays at the top right. The drone card is a strip at the bottom of the
+     view, above the transport bar, where it does not cover the drones in the middle. */
+  #view-side {
+    display: contents;
+  }
+
+  #view-side > #checks {
+    position: absolute;
+    top: 58px;
+    right: 10px;
+    width: min(252px, calc(100% - 20px));
+  }
+
+  #view-side > #drone-card {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    width: auto;
+    padding: 6px 10px 8px;
+  }
+
+  #drone-card-activity {
+    margin: 2px 0 6px;
+  }
+
+  /* Three readouts on each line. */
+  #drone-card dl {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px 10px;
+  }
+
+  #drone-card dl div {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    min-width: 0;
+  }
+
+  #drone-card dt {
+    font-size: 11px;
+  }
+
+  #drone-card dd {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* An explanation takes the width of the card. */
+  #drone-card dl div:has(> dd.help-text:not([hidden])) {
+    grid-column: 1 / -1;
+  }
+
+  #drone-card dd.help-text {
+    white-space: normal;
+  }
+
+  /* At half, the view is small. The card shows the drone and what it does, and the drone
+     list of the sheet shows where the drone is and its speed. */
+  body[data-sheet="half"] #drone-card dl {
+    display: none;
+  }
+
 
   #sidebar {
     display: grid;

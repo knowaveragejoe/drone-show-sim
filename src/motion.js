@@ -25,6 +25,18 @@ export function takeoffGrid(count, spacing) {
 }
 
 /**
+ * The row and the column of a cell of the takeoff grid, as `takeoffGrid` lays it out.
+ * @param {number} count number of drones
+ * @param {number} cell index of the cell
+ * @returns {{row: number, column: number}} from 0; row 0 is the row nearest the audience, and
+ *   column 0 is on the left as the audience sees it
+ */
+export function gridCell(count, cell) {
+  const columns = Math.ceil(Math.sqrt(count));
+  return { row: Math.floor(cell / columns), column: cell % columns };
+}
+
+/**
  * @typedef {object} Limits
  * @property {number} maxHorizontalSpeed m/s
  * @property {number} maxClimbSpeed m/s

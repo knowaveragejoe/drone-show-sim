@@ -30,6 +30,7 @@ import {
   poseRotation,
   progressAt,
   rateAt,
+  gridCell,
   takeoffGrid,
   timeOfProgress,
 } from './motion.js';
@@ -113,6 +114,8 @@ import { svgCloud } from './svg.js';
  * @property {number} outsideVolume number of drones that leave the flight volume at some time
  * @property {number} takeoffOutsideVolume number of takeoff grid cells outside the flight volume
  * @property {number} hoverOutsideVolume number of points of the hover layer outside the flight volume
+ * @property {Int32Array | null} landingCells the takeoff grid cell that each drone lands on; null
+ *   when the fleet does not land. Each drone lifts off from the cell with its own index.
  */
 
 /**
@@ -506,10 +509,9 @@ export function createPlanner() {
       };
       hoverOutsideVolume = markOutside(points, count, volume, outside);
     }
-    // The row of each point of the takeoff grid. Row 0 is the row nearest the audience.
-    const columns = Math.ceil(Math.sqrt(count));
+    // Each row of the takeoff grid goes after the row before it. Row 0 is the row nearest the audience.
     /** @param {Int32Array} gridSlots the grid point of each drone */
-    const rowDelays = (gridSlots) => Float32Array.from(gridSlots, (slot) => Math.floor(slot / columns) * rowDelay);
+    const rowDelays = (gridSlots) => Float32Array.from(gridSlots, (slot) => gridCell(count, slot).row * rowDelay);
 
     // slots[drone] is the point of the current stop where the drone is.
     let slots = Int32Array.from({ length: count }, (unused, drone) => drone);
@@ -730,6 +732,8 @@ export function createPlanner() {
       outsideVolume: outside.reduce((sum, flag) => sum + flag, 0),
       takeoffOutsideVolume,
       hoverOutsideVolume,
+      // After the landing, each drone is at the grid point of its slot.
+      landingCells: state.landAtEnd ? slots : null,
     };
   };
 
@@ -1848,6 +1852,44 @@ export function positionsAt(plan, time, out) {
   for (let i = 0; i < plan.count * 3; i++) {
     out[i] = from[i] + progress * (to[i] - from[i]);
   }
+}
+
+/**
+ * What one drone does at one time.
+ * @typedef {object} DroneActivity
+ * @property {'ground' | 'lift-off' | 'hover' | 'flight' | 'hold' | 'touchdown' | 'landed'} kind
+ *   ground: on the takeoff grid, before its row lifts off; lift-off: its row climbs to the hover
+ *   layer; hover: at the hover layer while other rows lift off or land; flight: in a transition;
+ *   hold: in the hold of a formation; touchdown: its row descends to the takeoff grid; landed: on
+ *   the takeoff grid after the landing
+ * @property {number} formation index of the formation that the drone flies to or holds in; -1 for
+ *   the landing
+ * @property {boolean} spread true in a transition in which the fleet spreads out to pass
+ */
+
+/**
+ * Finds what one drone does at one time.
+ * @param {Plan} plan
+ * @param {number} drone index
+ * @param {number} time seconds from the start of the timeline
+ * @returns {DroneActivity}
+ */
+export function droneActivity(plan, drone, time) {
+  const step = plan.steps[stepAt(plan, time)];
+  const { formation } = step;
+  const offset = time - step.start;
+  if (offset >= step.duration) return { kind: formation >= 0 ? 'hold' : 'landed', formation, spread: false };
+  const leg = legAt(step, offset);
+  // Only the lift-off and the touchdown have a delay for each row.
+  if (leg.delays) {
+    const own = offset - leg.start - leg.delays[drone];
+    const done = own >= leg.timing.duration;
+    if (formation >= 0) return { kind: own < 0 ? 'ground' : done ? 'hover' : 'lift-off', formation, spread: false };
+    return { kind: own < 0 ? 'hover' : done ? 'landed' : 'touchdown', formation, spread: false };
+  }
+  // A transition with a spread has more than one leg in the air.
+  const spread = step.legs.filter((each) => !each.delays).length > 1;
+  return { kind: 'flight', formation, spread };
 }
 
 /**

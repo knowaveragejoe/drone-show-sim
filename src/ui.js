@@ -2,6 +2,7 @@
 // and the transport bar.
 
 import {
+  droneActivity,
   findProblems,
   formationProblems,
   isBelowGround,
@@ -11,6 +12,7 @@ import {
 } from './plan.js';
 import { DEMOS } from './demos.js';
 import { EXPORT_FORMATS, frameTimes } from './export.js';
+import { gridCell } from './motion.js';
 import { BUILTIN_SHAPES } from './shapes.js';
 import { VERSION } from './version.js';
 import {
@@ -303,9 +305,12 @@ export function createUi(actions) {
     actions.setSpeed(Number(speed.value));
     showtime.showSpeed(Number(speed.value));
   });
+  const droneCard = buildDroneCard(() => actions.select(-1));
+  /** The formations of the project, for the names in the drone card. @type {import('./state.js').Formation[]} */
+  let shownFormations = [];
   wireFolds();
   // After all the rows are in the sidebar.
-  addHelpButtons([byId('sidebar'), byId('checks'), byId('drone-export')]);
+  addHelpButtons([byId('sidebar'), byId('checks'), byId('drone-card'), byId('drone-export')]);
   scrub.addEventListener('input', () => actions.seek(scrub.valueAsNumber));
   const timeline = buildTimeline(byId('timeline-blocks'), actions);
 
@@ -383,6 +388,7 @@ export function createUi(actions) {
    */
   function refresh(state, plan, view) {
     const { formations } = state;
+    shownFormations = formations;
     const formation = formations[view.formation];
     const { minSpacing } = state.fleet;
     droneCount = state.fleet.count;
@@ -489,11 +495,16 @@ export function createUi(actions) {
    * @param {import('./plan.js').Plan} plan
    * @param {View} view
    * @param {Float32Array} positions position of each drone at the view time, xyz
+   * @param {Float32Array} colors light color of each drone at the view time, red, green, blue
+   * @param {Float32Array} brightness brightness of each light at the view time
    */
-  function showFrame(plan, view, positions) {
+  function showFrame(plan, view, positions, colors, brightness) {
     // The drone list reads the layout, so it goes first: a read after a write makes the
     // browser lay out the page at once, in the middle of the frame.
     droneList.show(plan, view, positions);
+    // Showtime shows the show only, with no selection.
+    const selected = showtime.isOn() ? -1 : view.selected;
+    droneCard.show(plan, shownFormations, selected, view.time, positions, colors, brightness);
     // A write of the same value still makes the browser lay out and paint again, so each
     // write happens only when the value changes.
     if (view.time !== shownTime) {
@@ -723,6 +734,108 @@ function wireFolds() {
       }
     });
   }
+}
+
+/**
+ * Builds the card of the selected drone over the 3D view: its number, what it does, where it
+ * is, its speed, its light, and its cells of the takeoff grid.
+ * @param {() => void} onClose clears the selection
+ */
+function buildDroneCard(onClose) {
+  const card = byId('drone-card');
+  const swatch = byId('drone-card-swatch');
+  const title = byId('drone-card-title');
+  const activity = byId('drone-card-activity');
+  const position = byId('drone-card-position');
+  const height = byId('drone-card-height');
+  const speed = byId('drone-card-speed');
+  const light = byId('drone-card-light');
+  const takeoff = byId('drone-card-takeoff');
+  const landing = byId('drone-card-landing');
+  byId('drone-card-close').addEventListener('click', onClose);
+  let shownSwatch = '';
+
+  /**
+   * Shows the card of one drone at one time, or hides the card.
+   * @param {import('./plan.js').Plan} plan
+   * @param {import('./state.js').Formation[]} formations
+   * @param {number} drone index of the selected drone, or -1 for none
+   * @param {number} time seconds from the start of the timeline
+   * @param {Float32Array} positions position of each drone at this time, xyz
+   * @param {Float32Array} colors light color of each drone at this time, red, green, blue
+   * @param {Float32Array} brightness brightness of each light at this time
+   */
+  function show(plan, formations, drone, time, positions, colors, brightness) {
+    const visible = drone >= 0 && drone < plan.count;
+    if (card.hidden === visible) card.hidden = !visible;
+    if (!visible) return;
+    const o = drone * 3;
+    setText(title, `Drone ${drone + 1}`);
+    setText(activity, activityText(droneActivity(plan, drone, time), formations));
+    setText(position, `x ${positions[o].toFixed(1)} · y ${positions[o + 1].toFixed(1)} m`);
+    setText(height, `${positions[o + 2].toFixed(1)} m`);
+    setText(speed, `${speedAt(plan, drone, time).toFixed(1)} m/s`);
+    const rgb = [colors[o], colors[o + 1], colors[o + 2]];
+    setText(light, `${hexColor(rgb)} · ${Math.round(brightness[drone] * 100)}%`);
+    // The dot shows the light as the audience sees it: the color times the brightness, at
+    // most full brightness.
+    const seen = Math.min(1, brightness[drone]);
+    const dot = `rgb(${rgb.map((channel) => Math.round(Math.min(1, channel * seen) * 255)).join(', ')})`;
+    if (dot !== shownSwatch) {
+      swatch.style.color = dot;
+      shownSwatch = dot;
+    }
+    setText(takeoff, cellText(plan.count, drone));
+    setText(landing, plan.landingCells ? cellText(plan.count, plan.landingCells[drone]) : 'No landing');
+  }
+
+  return { show };
+}
+
+/**
+ * Says in words what a drone does, for the drone card.
+ * @param {import('./plan.js').DroneActivity} activity
+ * @param {import('./state.js').Formation[]} formations
+ * @returns {string}
+ */
+function activityText({ kind, formation, spread }, formations) {
+  const name = formations[formation] ? `Formation ${formation + 1}: ${shapeLabel(formations[formation])}` : '';
+  switch (kind) {
+    case 'ground':
+      return 'On the ground, waiting for its row to lift off';
+    case 'lift-off':
+      return 'Lifting off to the hover layer';
+    case 'hover':
+      return formation >= 0 ? 'At the hover layer, waiting for the other rows' : 'At the hover layer, waiting for its row to land';
+    case 'flight': {
+      const where = formation >= 0 ? `Flying to ${name}` : 'Flying back to land';
+      return spread ? `${where}, with a spread` : where;
+    }
+    case 'hold':
+      return `Holding in ${name}`;
+    case 'touchdown':
+      return 'Landing';
+    case 'landed':
+      return 'Landed';
+  }
+}
+
+/**
+ * Names a cell of the takeoff grid, counted from 1 as the user counts.
+ * @param {number} count number of drones
+ * @param {number} cell index of the cell
+ */
+function cellText(count, cell) {
+  const { row, column } = gridCell(count, cell);
+  return `Row ${row + 1}, column ${column + 1}`;
+}
+
+/**
+ * Writes a color as `#rrggbb`, as a color box of the sidebar shows it.
+ * @param {number[]} rgb red, green, blue, each 0 to 1
+ */
+function hexColor(rgb) {
+  return `#${rgb.map((channel) => Math.round(Math.min(1, Math.max(0, channel)) * 255).toString(16).padStart(2, '0')).join('')}`;
 }
 
 /**

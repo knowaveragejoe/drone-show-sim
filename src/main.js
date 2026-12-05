@@ -682,7 +682,7 @@ function start() {
       showVolume: !showtime && view.showVolume,
       volumeBroken: plan.outsideVolume > 0,
     });
-    ui.showFrame(plan, view, positions);
+    ui.showFrame(plan, view, positions, lightColors, brightness);
     if (showtime) {
       ui.showShowtimeState(view.playing, view.time >= plan.total);
       // The camera eases and the stars twinkle, also while the show pauses.

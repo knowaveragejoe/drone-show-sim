@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { closestApproach, placeBody, poseRotation, takeoffGrid } from '../src/motion.js';
+import { closestApproach, gridCell, placeBody, poseRotation, takeoffGrid } from '../src/motion.js';
 import {
   BURST_FLASH,
   CHASE_DIM,
@@ -15,6 +15,7 @@ import {
   countOutside,
   createPlanner,
   dissolveTime,
+  droneActivity,
   findProblems,
   fitSize,
   formationProblems,
@@ -1206,6 +1207,95 @@ test('the fleet lands on the takeoff grid in rows, straight down from the hover 
   const positions = new Float32Array(plan.count * 3);
   positionsAt(plan, plan.total, positions);
   assert.deepEqual(positions, landing.to);
+});
+
+test('the activity of a drone: on the ground, lift-off, hover, flight, hold, touchdown, landed', () => {
+  const plan = createPlanner()(hoverState());
+  const { count } = plan;
+  const last = count - 1;
+  const [lift, onward] = plan.steps[0].legs;
+  /** @param {number} drone @param {number} time */
+  const kind = (drone, time) => droneActivity(plan, drone, time).kind;
+  // The front row lifts off at once. The last row waits on the ground for its delay.
+  assert.equal(kind(0, 0.1), 'lift-off');
+  assert.equal(kind(last, 0.1), 'ground');
+  near(lift.delays[last], gridCell(count, last).row * 0.5);
+  assert.equal(kind(last, lift.delays[last] + 0.1), 'lift-off');
+  // The front row is up and hovers while the last row climbs.
+  assert.equal(kind(0, lift.timing.duration + 0.05), 'hover');
+  // The flight to the first formation, and its hold.
+  const flight = droneActivity(plan, 0, onward.start + onward.duration / 2);
+  assert.deepEqual(flight, { kind: 'flight', formation: 0, spread: plan.steps[0].legs.length > 2 });
+  assert.deepEqual(droneActivity(plan, last, holdStart(plan, 0) + 0.5), { kind: 'hold', formation: 0, spread: false });
+  const second = plan.steps[1];
+  assert.equal(droneActivity(plan, 0, second.start + second.duration / 2).formation, 1);
+  // The landing: the flight back, then the rows descend, the front row first.
+  const landing = plan.steps.at(-1);
+  const touchdown = landing.legs.at(-1);
+  assert.deepEqual(droneActivity(plan, 0, landing.start + landing.legs[0].duration / 2), {
+    kind: 'flight',
+    formation: -1,
+    spread: landing.legs.length > 2,
+  });
+  const at = landing.start + touchdown.start;
+  const front = Array.from({ length: count }, (unused, drone) => drone).find((drone) => touchdown.delays[drone] === 0);
+  const back = Array.from({ length: count }, (unused, drone) => drone).find((drone) => touchdown.delays[drone] > 0);
+  assert.equal(kind(front, at + 0.1), 'touchdown');
+  assert.equal(kind(back, at + 0.1), 'hover');
+  assert.equal(kind(front, at + touchdown.timing.duration + 0.05), 'landed');
+  assert.equal(kind(back, plan.total), 'landed');
+});
+
+test('a drone flies straight from the takeoff grid when there is no hover layer, and holds at the end with no landing', () => {
+  const state = stillState();
+  state.landAtEnd = false;
+  const plan = createPlanner()(state);
+  assert.equal(droneActivity(plan, 0, 0).kind, 'flight');
+  assert.deepEqual(droneActivity(plan, 0, plan.total), { kind: 'hold', formation: state.formations.length - 1, spread: false });
+  assert.equal(plan.landingCells, null);
+});
+
+test('a transition that spreads out to pass says so in the activity', () => {
+  const planner = createPlanner();
+  const state = tightState(planner);
+  state.spreadToPass = true;
+  const plan = planner(state);
+  const step = plan.steps[1];
+  assert.ok(step.legs.length > 1);
+  assert.deepEqual(droneActivity(plan, 0, step.start + step.duration / 2), { kind: 'flight', formation: 1, spread: true });
+  state.spreadToPass = false;
+  const direct = planner(state);
+  const straight = direct.steps[1];
+  assert.equal(droneActivity(direct, 0, straight.start + straight.duration / 2).spread, false);
+});
+
+test('each drone lands on the grid cell that its landing cell names', () => {
+  const plan = createPlanner()(hoverState());
+  const { count, landingCells } = plan;
+  assert.ok(landingCells);
+  assert.deepEqual([...landingCells].sort((a, b) => a - b), Array.from({ length: count }, (unused, cell) => cell));
+  const grid = takeoffGrid(count, 3);
+  const landed = plan.steps.at(-1).to;
+  for (let drone = 0; drone < count; drone++) {
+    const cell = landingCells[drone];
+    assert.deepEqual(Array.from(landed.subarray(drone * 3, drone * 3 + 3)), Array.from(grid.subarray(cell * 3, cell * 3 + 3)));
+  }
+  // Each drone lifts off from the cell with its own index.
+  assert.deepEqual(plan.steps[0].legs[0].from, grid);
+});
+
+test('gridCell gives the row and the column of a cell of the takeoff grid', () => {
+  // 10 drones: 4 columns, 3 rows.
+  assert.deepEqual(gridCell(10, 0), { row: 0, column: 0 });
+  assert.deepEqual(gridCell(10, 5), { row: 1, column: 1 });
+  assert.deepEqual(gridCell(10, 9), { row: 2, column: 1 });
+  // Row 0 is nearest the audience, toward negative y. Column 0 is on the left, toward negative x.
+  const grid = takeoffGrid(10, 3);
+  for (let cell = 1; cell < 10; cell++) {
+    const { row, column } = gridCell(10, cell);
+    near(grid[cell * 3], grid[0] + column * 3);
+    near(grid[cell * 3 + 1], grid[1] + row * 3);
+  }
 });
 
 test('the rows keep the grid spacing in the lift-off and in the touchdown', () => {
