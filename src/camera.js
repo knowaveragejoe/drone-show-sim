@@ -378,6 +378,48 @@ function viewAxes(azimuth, elevation) {
  */
 export function setFixedView(camera, view, points, aspect) {
   const { azimuth, elevation } = FIXED_VIEWS[view];
+  frameFrom(camera, azimuth, elevation, points, aspect);
+}
+
+/**
+ * Aims the camera at a formation from the direction that it looks now, for the Focus key. The
+ * formation fills the view as in a fixed view.
+ * @param {Camera} camera
+ * @param {ArrayLike<number>} points the targets of the formation, xyz per target
+ * @param {number} aspect view width ÷ height
+ */
+export function setFocusView(camera, points, aspect) {
+  frameFrom(camera, camera.azimuth, camera.elevation, points, aspect);
+}
+
+// A focus on one drone shows this much of the scene around it: the height of the view at the
+// drone, meters.
+const DRONE_FOCUS_SPAN = 30;
+
+/**
+ * Aims the camera at one drone from the direction that it looks now, for the Focus key and a
+ * double-click on a drone. The camera comes close enough that the view is `DRONE_FOCUS_SPAN`
+ * high at the drone. A camera that is closer already keeps its distance.
+ * @param {Camera} camera
+ * @param {ArrayLike<number>} point position of the drone, xyz
+ */
+export function setDroneFocus(camera, point) {
+  camera.target = [point[0], point[1], point[2]];
+  camera.distance = Math.min(camera.distance, DRONE_FOCUS_SPAN / (2 * Math.tan(camera.fovY / 2)));
+  clampCamera(camera);
+}
+
+/**
+ * Aims the camera at points from a direction. The camera aims at the middle of the box around
+ * the points. It stands back until every point fits in `FRAME_FILL` of the view width and of
+ * the view height. The field of view does not change.
+ * @param {Camera} camera
+ * @param {number} azimuth radians
+ * @param {number} elevation radians
+ * @param {ArrayLike<number>} points xyz per point
+ * @param {number} aspect view width ÷ height
+ */
+function frameFrom(camera, azimuth, elevation, points, aspect) {
   const low = [Infinity, Infinity, Infinity];
   const high = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < points.length; i += 3) {

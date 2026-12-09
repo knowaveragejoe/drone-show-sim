@@ -16,7 +16,9 @@ import {
   frameShow,
   pixelsPerMeter,
   setAudienceView,
+  setDroneFocus,
   setFixedView,
+  setFocusView,
   viewProjection,
 } from './camera.js';
 import { createAutosave } from './autosave.js';
@@ -64,6 +66,10 @@ import { createUi } from './ui.js';
 // than a mouse, so a tap reaches farther.
 const PICK_RADIUS = 10;
 const TAP_PICK_RADIUS = 24;
+
+// A second click on the same drone in this time, milliseconds, is a double-click: it focuses
+// the camera on the drone. A double tap of a finger does the same.
+const DOUBLE_CLICK_MS = 500;
 
 // A range input rounds its value to about 14 digits. A scrubber at its right end then gives
 // a time that is a tiny bit before the end of the show. A seek this close to the end, in
@@ -525,9 +531,13 @@ function start() {
     showView(name) {
       // Step k flies to formation k, so its end is the formation as the hold starts.
       const points = plan.steps[view.formation].to;
+      const drone = view.selected;
       flyCamera((target) => {
         if (name === 'show') frameShow(target, state.formations);
         else if (name === 'audience') setAudienceView(target, points, aspect());
+        // Focus looks closer at the selected drone, or else at the selected formation.
+        else if (name === 'focus' && drone >= 0) setDroneFocus(target, positions.subarray(drone * 3, drone * 3 + 3));
+        else if (name === 'focus') setFocusView(target, points, aspect());
         else setFixedView(target, name, points, aspect());
       });
     },
@@ -570,6 +580,10 @@ function start() {
       view.loop = null;
       view.time = time >= plan.total - END_SLACK ? plan.total : Math.max(0, time);
       requestFrame();
+      return view.time;
+    },
+    seekBy(seconds) {
+      return actions.seek(view.time + seconds);
     },
     jump(direction) {
       const target = jumpTarget(plan, view.time, direction);
@@ -581,6 +595,7 @@ function start() {
         ui.refresh(state, plan, view);
       }
       requestFrame();
+      return view.time;
     },
     setSpeed(speed) {
       view.speed = speed;
@@ -641,9 +656,13 @@ function start() {
     requestFrame();
   }
 
+  /** The drone of the last click in the 3D view and the time of the click, for a double-click. */
+  let lastPick = { drone: -1, time: -Infinity };
+
   /**
    * Selects the drone under a click in the 3D view. A click on empty space clears the selection.
-   * In Showtime, a click or a tap pauses or plays the show, as in a video player.
+   * A double-click on a drone focuses the camera on it. In Showtime, a click or a tap pauses or
+   * plays the show, as in a video player.
    * @param {number} x CSS pixels from the left edge of the canvas
    * @param {number} y CSS pixels from the top edge of the canvas
    * @param {boolean} touch true for a tap of a finger
@@ -675,6 +694,11 @@ function start() {
     if (nearest >= 0) ui.revealDrone(nearest);
     else view.marked = [];
     showRoute();
+    const now = performance.now();
+    const double = nearest >= 0 && nearest === lastPick.drone && now - lastPick.time <= DOUBLE_CLICK_MS;
+    // A third click starts a new double-click.
+    lastPick = double ? { drone: -1, time: -Infinity } : { drone: nearest, time: now };
+    if (double) actions.showView('focus');
   }
 
   function requestFrame() {

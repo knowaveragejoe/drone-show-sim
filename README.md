@@ -29,6 +29,7 @@ Open `http://localhost:8000/`. The browser must support WebGL2.
 | Right-drag or Shift-drag | Pan |
 | Wheel | Zoom |
 | Click a drone or a row of the drone list | Select that drone, and show its card |
+| Double-click a drone | Fly the camera close to that drone |
 | Click a storyboard row or a hold block of the timeline | Select that formation |
 | Click a flight block of the timeline | Preview that flight: it plays again and again |
 | Move the mouse over the timeline | See the time there, and the flight or the formation |
@@ -38,6 +39,11 @@ Open `http://localhost:8000/`. The browser must support WebGL2.
 | Click Undo in a message at the bottom of the 3D view | Undo the change that the message names |
 | Space | Play or pause |
 | Left and right arrow keys | Jump to the previous or the next formation |
+| Shift with the left or the right arrow key | Go back or forward 1 second |
+| Home or End | Go to the start or the end of the show |
+| 0, 1, 2, 3, 4 | The whole show, or the selected formation from the front, the side, above, or the audience seat |
+| F | Fly the camera close to the selected drone, or to the selected formation |
+| ? | Show all the keyboard shortcuts |
 | Ctrl+Z, or ⌘Z on a Mac | Undo |
 | Ctrl+Shift+Z, Ctrl+Y, or ⇧⌘Z | Redo |
 
@@ -49,6 +55,7 @@ On a phone or a tablet:
 | Pinch with two fingers | Zoom |
 | Drag with two fingers | Pan |
 | Tap a drone | Select that drone, and show its card |
+| Double-tap a drone | Fly the camera close to that drone |
 | Drag the grip (six dots) of a storyboard row | Move that formation to a new place |
 | Drag the playhead | Move through the show; a readout above it shows the time and the flight or the formation |
 | Tap the (?) beside a label | Show what that setting does. On a computer, the tooltip of the row shows the same text. |
@@ -68,7 +75,7 @@ The show saves in your browser as you work, so a page reload brings it back. In 
 
 The Project menu also opens two demo shows. First light is a short show of four shapes. The works shows most features at once: gradients, tilts, swings, two OBJ models, three SVG drawings, a light chase, the spread, and every flight light effect. Undo brings your own show back. The demo files are in the `demos` folder; to add one, export a show into that folder and list it in `src/demos.js`.
 
-The 3D view shows the show at night over a field, with stars, hills on the horizon, and a crowd where the audience stands. A faint barrier on the field marks the audience area. They give a sense of place and scale. Overlays on the 3D view show or hide the flight paths and the flight volume. The View menu flies the camera to the whole show, or to the selected formation from the front, the side, above, or a seat in the crowd. A drag or a pinch stops the flight.
+The 3D view shows the show at night over a field, with stars, hills on the horizon, and a crowd where the audience stands. A faint barrier on the field marks the audience area. They give a sense of place and scale. Overlays on the 3D view show or hide the flight paths and the flight volume. The View menu flies the camera to the whole show, or to the selected formation from the front, the side, above, or a seat in the crowd. Focus on selection flies close to the selected drone, or to the selected formation, and keeps the direction that you look from. The menu shows the key of each view. A drag or a pinch stops the flight.
 
 **Showtime** plays the whole show full screen, as a person in the crowd sees it. The camera stands in the crowd and follows the show. Space, a click, or a tap pauses and plays. Escape or the cross button at the top right goes back to the editor. On an iPhone, Safari does not allow full screen for a page, so Showtime fills the window.
 The Checks panel at the top right shows the show duration, the drones outside the flight volume, the lowest target, the closest approach in flight, and the peak speed. It lists each problem in words; a click on a problem moves the timeline to it and puts an amber ring on each drone that causes it. A click on its status line folds the panel.

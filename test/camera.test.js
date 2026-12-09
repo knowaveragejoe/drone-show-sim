@@ -19,7 +19,9 @@ import {
   pixelsPerMeter,
   seatView,
   setAudienceView,
+  setDroneFocus,
   setFixedView,
+  setFocusView,
   viewProjection,
 } from '../src/camera.js';
 
@@ -300,6 +302,48 @@ test('the front view looks level from the audience, the side view from the right
   assert.ok(project(camera, 1.5, [0, -20, 60]).y < project(camera, 1.5, [0, 20, 60]).y);
   assert.ok(project(camera, 1.5, [-20, 0, 60]).x < project(camera, 1.5, [20, 0, 60]).x);
   assert.equal(camera.fovY, fovY);
+});
+
+test('a focus on a formation keeps the direction of the camera and fits the formation in the frame', () => {
+  for (const points of [box(60, 80, 10), box(120, 30, 50)]) {
+    for (const aspect of [16 / 9, 0.6]) {
+      const camera = createCamera();
+      camera.target = [300, 200, 10];
+      camera.distance = 900;
+      camera.azimuth = 2.2;
+      camera.elevation = 0.35;
+      setFocusView(camera, points, aspect);
+      assert.equal(camera.azimuth, 2.2);
+      assert.equal(camera.elevation, 0.35);
+      let outermost = 0;
+      for (const point of eachPoint(points)) {
+        const { x, y, w } = project(camera, aspect, point);
+        assert.ok(w > 0, 'a target is behind the eye');
+        assert.ok(Math.abs(x) <= 0.75 + 1e-4 && Math.abs(y) <= 0.75 + 1e-4, `a target shows at ${x}, ${y}`);
+        outermost = Math.max(outermost, Math.abs(x), Math.abs(y));
+      }
+      assert.ok(outermost > 0.75 - 1e-4, `the formation fills ${outermost} of the frame`);
+    }
+  }
+});
+
+test('a focus on a drone keeps the direction, aims at the drone, and comes close', () => {
+  const camera = createCamera();
+  const { azimuth, elevation } = camera;
+  setDroneFocus(camera, [12, -30, 55]);
+  assert.deepEqual(camera.target, [12, -30, 55]);
+  assert.equal(camera.azimuth, azimuth);
+  assert.equal(camera.elevation, elevation);
+  const viewHeight = 2 * camera.distance * Math.tan(camera.fovY / 2);
+  assert.ok(Math.abs(viewHeight - 30) < 1e-9, `the view is ${viewHeight} m high at the drone`);
+  // A camera that is closer already keeps its distance.
+  camera.distance = 8;
+  setDroneFocus(camera, [0, 0, 40]);
+  assert.equal(camera.distance, 8);
+  // A drone on the ground keeps the eye above the ground.
+  camera.elevation = -0.4;
+  setDroneFocus(camera, [5, 5, 0]);
+  assert.ok(cameraEye(camera)[2] > 0);
 });
 
 test('a camera flight starts and ends at its cameras, and turns the short way around', () => {

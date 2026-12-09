@@ -50,6 +50,7 @@ Each marcher carries a lantern. The flight lights say what the lanterns do on th
 | Audience area | The part of the field where the crowd stands, with 2 m of room around it. A faint barrier marks its edge. |
 | Showtime | A mode that hides the panels and plays the whole show full screen, from the audience seat. |
 | Drone card | A small panel over the 3D view that shows the selected drone: what it does, where it is, its speed, its light, and its cells of the takeoff grid. |
+| Focus | A move of the camera that keeps its direction and brings the selected drone, or the selected formation, to the middle of the view. |
 | Message | A short line at the bottom of the 3D view that tells what a change did, or what an undo or a redo took back. A message about a change of the project has an Undo or a Redo button. |
 | Color pattern | How the drones of a formation get their light colors: one solid color, a gradient, or the drawing colors of an SVG drawing. |
 | Gradient | A blend from the formation color to a second color across the formation: rising, across, or outward. |
@@ -901,22 +902,26 @@ On a touch screen each readout gets a help button, as in the Checks panel.
 | Pinch with two fingers | Zoom: fingers that move apart bring the camera closer, by the change of the distance between them |
 | Drag with two fingers | Pan: the scene follows the point between the fingers. A pinch and a pan can happen in one gesture. |
 | Click or tap | Select the nearest drone. A finger moves more than a mouse, so a tap can move 10 px and a click 4 px. |
+| Double-click or double tap on a drone | Focus on that drone. Two clicks or taps on the same drone within 0.5 s make a double-click. |
 
 When one finger lifts after a pinch, the other finger orbits from where it is, with no jump, and its lift is not a tap. A third finger does nothing.
 
 The View menu moves the camera to a view of the whole show or of the selected formation:
 
-| View | Camera |
-|---|---|
-| Whole show | The frame of a show, as when a show opens (see Showtime). |
-| Front | Level with the middle of the formation, from the audience side. |
-| Side | Level with the middle of the formation, from the right side as the audience sees it. |
-| Top | Straight down on the formation (89°, the steepest orbit), with the audience side at the bottom of the view. |
-| Audience | At the audience seat: 160 m in front of the takeoff grid, at eye height, inside the crowd. |
+| View | Key | Camera |
+|---|---|---|
+| Whole show | 0 | The frame of a show, as when a show opens (see Showtime). |
+| Focus on selection | F | The selected drone, or the selected formation when no drone is selected, from the direction that the camera looks now. |
+| Front | 1 | Level with the middle of the formation, from the audience side. |
+| Side | 2 | Level with the middle of the formation, from the right side as the audience sees it. |
+| Top | 3 | Straight down on the formation (89°, the steepest orbit), with the audience side at the bottom of the view. |
+| Audience | 4 | At the audience seat: 160 m in front of the takeoff grid, at eye height, inside the crowd. |
 
 The views of the formation use its targets as its hold starts.
 Front, Side, and Top aim at the middle of the box around the targets. The camera stands back until every target fits in three quarters of the view width and of the view height.
 Audience aims at the formation with the shot of the Showtime camera (see Showtime).
+Focus keeps the azimuth and the elevation of the camera. On a drone, it aims at the drone where the drone is now, and it comes close enough that the view is 30 m high at the drone. A camera that is closer already keeps its distance. On a formation, it aims at the middle of the box around the targets, and it stands back as Front, Side, and Top do.
+The menu shows the key of each view beside it, except on a touch screen.
 No view changes the field of view of the editor. After a view of the formation, an orbit turns about the middle of the formation.
 
 The camera flies to the view in 0.8 seconds: slow at the start, fast in the middle, and slow at the end.
@@ -962,6 +967,7 @@ The Space key toggles play and pause.
 Each frame, the time readout, the playhead, and the Play button change only when their value changes. The readout shows tenths of a second, so while the show plays, most frames do not change its text. While the show is paused, a frame writes nothing to them.
 
 Next moves the timeline to the start of the next hold, or to the end of the show after the last one. Previous moves it to the start of the hold that the timeline is in. From less than 1 s after the start of a hold, it goes on to the hold before, as in a music player, and from the first hold it goes to the start of the show. Both keep play and pause as they are. When the timeline lands on a hold, the sidebar shows that formation. The left and right arrow keys do the same, except in a control that uses them: a number box, a slider, a list, or the tabs.
+Shift with the left or the right arrow key moves the timeline back or forward 1 s, and Home and End move it to the start and the end of the show. These keys pause the show, as a drag of the playhead does.
 
 The playback speed is 0.5×, 1×, 2×, or 4×. It is part of the view, not of the project, and it starts at 1× on each page load. Showtime plays at the same speed; its hint shows the speed when it is not 1×.
 
@@ -986,7 +992,7 @@ A readout over the strip tells about one moment of the show:
 
 - The mouse: the readout follows the pointer over the strip and tells about the moment under it. A thin white line marks the pointer.
 - A drag of the playhead, with the mouse or a finger: the readout follows the playhead, with no line and no last line. A finger does not move without a touch, so only a drag shows the readout on a touch screen.
-- A key that moves the playhead: the readout shows at the playhead for 1.5 s.
+- A key, or the Previous or the Next button, that moves the playhead: the readout shows at the playhead for 1.5 s, so the user sees where the playhead went.
 - The readout stays inside the transport bar. A change of the show while the mouse is over the strip fills the readout again with the new blocks.
 - The blocks have no tooltips, so only one box shows.
 A click on a hold block selects its formation. A click on a flight block previews that flight, and the sidebar shows the formation that it flies to. A click on the landing block previews the landing.
@@ -996,6 +1002,27 @@ A preview plays one flight again and again, so the user can see its flight light
 The page opens on the first formation.
 Play at the end of the timeline starts again from the takeoff grid.
 When the plan changes, the timeline keeps the same moment: the end stays the end, a time in a hold stays in that hold, and a time in a transition keeps its share of that transition.
+
+### Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| Space | Play or pause |
+| ← and → | The previous or the next formation (see Transport bar) |
+| Shift+← and Shift+→ | Back or forward 1 s |
+| Home and End | The start or the end of the show |
+| 0 | The whole show |
+| 1, 2, 3, 4 | The selected formation from the front, the side, above, or the audience seat |
+| F | Focus on the selected drone, or on the selected formation |
+| Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y; ⌘Z and ⇧⌘Z on a Mac | Undo and redo |
+| Escape | Clear the selection, close a menu, and hide a message. In Showtime, go back to the editor. In a dialog, close it. |
+| ? | Show the list of keyboard shortcuts |
+
+The ? key and the Keyboard shortcuts item of the Project menu open a dialog that lists the keys and the mouse controls, in three groups: Playback, Camera, and Edit. On a Mac, the dialog shows the keys of a Mac.
+A touch screen has no keyboard, so its Project menu has no Keyboard shortcuts item, and its View menu shows no keys. A keyboard on a tablet still works.
+A key works only with no Ctrl, Alt, or ⌘ (undo and redo excepted), and not in a control that uses it: a number box, a slider, a list, or the tabs. A held key does not repeat a view.
+In Showtime only Space and Escape work. While a dialog is open, the dialog keeps the keys.
+The mouse hint at the bottom of the 3D view ends with "? for all keys".
 
 ## Rendering
 
@@ -1232,10 +1259,10 @@ No `npm install` is necessary.
 | `obj.js` | Triangles, faces with four corners, negative indices, up axis. |
 | `svg.js` | Each path command, compact numbers and arc flags, smooth curves, arcs on each side, the error rule, each transform and their order, each basic shape, nested groups, skipped elements, namespaces, the orientation and scale of the cloud. Each color format, stroke before fill, the style attribute, colors from groups, `currentColor`, and the color of each cloud point. |
 | `history.js` | Undo and redo, quick changes of one field merge, the time window, an undo ends a merge run, the step limit. |
-| `camera.js` | The frame of a show: the aim at the middle of the formations, the start direction, the start distance for a short show, and a larger distance for a tall show. The audience seat shot: every point in the view, the horizon in the lower quarter, the narrowest view for a small show, no horizon for a tall show and the middle for a show that does not fit, a turn toward a show to one side. Easing by time and not by frames. The camera eye at the seat, the axes, and the Audience view. The seat view of the storyboard pictures: an upright ring looks almost round and a flat ring looks flat, right is right and up is up, and a point behind the seat is not in the view. Each fixed view, in a wide and in a narrow view: every target in the frame, and the outermost one at its edge. The direction of the front, the side, and the top view, with the audience side at the bottom of the top view. A camera flight: its two ends, the short way around, the distance by equal factors, and an ease that starts and ends at rest. A pinch: fingers apart zoom in, together zoom out, a move together pans, two fingers at one point do not zoom. A pan: the scene follows the pointer, a sideways pan keeps the height, and the target stays above the ground. |
+| `camera.js` | A focus keeps the direction of the camera: on a formation it fits the targets in the frame, and on a drone it aims at the drone and comes close, but no closer than a camera that is close already. The frame of a show: the aim at the middle of the formations, the start direction, the start distance for a short show, and a larger distance for a tall show. The audience seat shot: every point in the view, the horizon in the lower quarter, the narrowest view for a small show, no horizon for a tall show and the middle for a show that does not fit, a turn toward a show to one side. Easing by time and not by frames. The camera eye at the seat, the axes, and the Audience view. The seat view of the storyboard pictures: an upright ring looks almost round and a flat ring looks flat, right is right and up is up, and a point behind the seat is not in the view. Each fixed view, in a wide and in a narrow view: every target in the frame, and the outermost one at its edge. The direction of the front, the side, and the top view, with the audience side at the bottom of the top view. A camera flight: its two ends, the short way around, the distance by equal factors, and an ease that starts and ends at rest. A pinch: fingers apart zoom in, together zoom out, a move together pans, two fingers at one point do not zoom. A pan: the scene follows the pointer, a sideways pan keeps the height, and the target stays above the ground. |
 | `scenery.js` | The crowd: its size, its area, the spacing of the people, the clear space at the seat, heights, phones, a denser front. The audience area: every person and the seat inside it, with 2 m of room inside the barrier, and its front edge toward the show. The stars: unit directions above 4°, a few bright ones. Both are the same each time. |
 | `demos.test.js` | Each demo has a name, a line, and a relative URL of a file in `demos/`. The list and the folder match. Each demo loads like an imported project file and passes every check. |
-| `page.test.js` | Each readout of the drone card has an explanation on its row. The message box is in a live region that stays on the page. The script draws the storyboard pictures at the size that the style sheet gives them. The module preload list equals the modules that the page imports. Every link that the page loads is relative and is a file. The link preview picture is on the site and has the size that its tags give. The version is the last milestone that is done. The script and the style sheet use the same width for the phone layout, and the style sheet has each height of the sheet. Each explanation in the sidebar is on its row, not on its control. Each readout of the Checks panel has an explanation. |
+| `page.test.js` | The View menu and the list of shortcuts give each view the key that the script uses. Each readout of the drone card has an explanation on its row. The message box is in a live region that stays on the page. The script draws the storyboard pictures at the size that the style sheet gives them. The module preload list equals the modules that the page imports. Every link that the page loads is relative and is a file. The link preview picture is on the site and has the size that its tags give. The version is the last milestone that is done. The script and the style sheet use the same width for the phone layout, and the style sheet has each height of the sheet. Each explanation in the sidebar is on its row, not on its control. Each readout of the Checks panel has an explanation. |
 | `export.js` | Each format starts with one of its own frame rates. The grid of a VVIZ file reaches the end of the show. The kept samples leave out a straight run, keep each corner, leave out a steady value, and keep noise within the tolerance. A VVIZ file read back by the rules of the format: each position within its tolerance with the VVIZ axes, each color within 1, ids from 0, and few light actions for a steady light. The export gives a ZIP file for Skybrush CSV and JSON text for VVIZ. The frame times at each frame rate, with the end of the show as the last frame. Each sample against the position and the light of the planner, the start and the end on the ground. Coordinates with centimeters and no minus sign at zero. The CSV file: the header and the form of each line, each coordinate as the text function writes it, and each time and color in digits, also for edge values. The CRC-32 check value, and the CRC of each length from 0 to 40 against a bitwise CRC. A ZIP file read back field by field: names in UTF-8, the CRC of each file, deflate, the date and the time. The export holds one file per drone and no other file. |
 | `autosave.js` | A saved project loads again, one save for many quick changes, the delay, no storage, saved text that is not valid, a failed save. Pairings go through storage unchanged, and a later planner that starts from them gives the same plan. Pairings that are broken are dropped or repaired. |
 | `state.js` | A duplicate: a copy of the formation right after it, with the others the same. The label of a shape: the name of a built-in shape, or the name of the imported file. A move: the formation at its new place, the others in their order. Export then import gives the same state. Import rejects bad files. Version 1 files load. A file with no spread setting gets the spread. A file with no vertical spacing has one spacing, and a file with no hover height flies straight from the grid. A file with no color pattern gets one solid color. Drawing colors need an SVG drawing. A file with no flight lights keeps the lights on. A file with only the name of the effect and a dark level beside it keeps both. Flight lights with some settings get the fallbacks of the others. Export then import keeps the flight lights. Import rejects a bad effect, a bad choice (also a pulse style), a bad color, and a number out of range. |
@@ -1391,6 +1418,7 @@ Claude checks each milestone before the next one starts. Each milestone is one o
 | 42 | Drone card | A click on a drone shows a card over the 3D view: what the drone does now, its position, height, speed, light, and the grid cells that it lifts off from and lands on. On a computer or a tablet it sits under the Checks panel; on a phone it is a strip at the bottom of the 3D view. A close button clears the selection. | Done |
 | 43 | Storyboard pictures and timeline readout | Each storyboard row shows a picture of its formation as the audience sees it, in its light colors, with the name in full and a line of details under it. A readout over the timeline tells the time and the block under the mouse, or at the playhead while a mouse, a finger, or a key moves it. The name of a flight and the problems of the Checks panel are no longer cut short. | Done |
 | 44 | Messages with Undo | A message at the bottom of the 3D view tells what a change did when it is hard to see or hard to take back: a removed formation, Fit, an import, a demo, New show, and the exports. The message has an Undo button. Each undo step has a name, so an undo or a redo tells what it changed, with a button that goes back. | Done |
+| 45 | Keyboard shortcuts and focus | The ? key and the Project menu open a list of the keyboard shortcuts. New keys: 0 to 4 for the views, F to focus on the selected drone or formation, Home and End, and Shift with an arrow key to move 1 s. A double-click on a drone focuses on it. The View menu shows the keys, and the timeline readout shows where a key or a button moved the playhead. | Done |
 
 ## Known limits
 
@@ -1410,6 +1438,7 @@ Claude checks each milestone before the next one starts. Each milestone is one o
 - The flight volume is a cube. It has no rotation and no separate width, depth, and height.
 - Fit changes the size only. A large shape with a low center reaches the ground; the Lowest target check shows this.
 - The undo history does not survive a page reload. Only the project does.
+- A double-click on a drone is two clicks on it within 0.5 s. The page cannot read the double-click time of the system.
 - The spacing of a formation that leans in its hold comes from up to 24 poses, not from every moment of the hold.
 - The assignment pairs drones by plain squared distance, not by spacing distance. With a vertical spacing, the bound `D ÷ √2` then does not hold, so more flights need a spread. The exact checks keep each flight safe.
 - The ellipsoid is a simple model of downwash. Real downwash is a cone below the drone that also depends on the wind.

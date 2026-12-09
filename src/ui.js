@@ -43,9 +43,9 @@ import {
  */
 
 /**
- * A view of the View menu: the whole show, or the selected formation from a fixed direction or
- * from the audience seat.
- * @typedef {'show' | import('./camera.js').FixedView | 'audience'} CameraView
+ * A view of the View menu: the whole show, the selected formation from a fixed direction or
+ * from the audience seat, or a focus on the selected drone or formation.
+ * @typedef {'show' | import('./camera.js').FixedView | 'audience' | 'focus'} CameraView
  */
 
 /**
@@ -85,12 +85,16 @@ import {
  * @property {() => void} startShowtime hides the panels and plays the show from the audience seat
  * @property {() => void} stopShowtime goes back to the editor
  * @property {() => void} togglePlay
- * @property {(time: number) => void} seek
+ * @property {(time: number) => number} seek moves the playhead to a time and pauses; returns
+ *   the new time
+ * @property {(seconds: number) => number} seekBy moves the playhead back or forward and pauses;
+ *   returns the new time
  * @property {(step: number) => void} previewFlight plays the flight of one step again and again,
  *   or stops the preview of that flight
  * @property {(index: number) => void} focusProblem moves the timeline to a problem of the show
  *   and marks its drones; the index is in the list of `findProblems`
- * @property {(direction: -1 | 1) => void} jump moves the timeline to the previous or the next formation
+ * @property {(direction: -1 | 1) => number} jump moves the timeline to the previous or the next
+ *   formation; returns the new time
  * @property {(speed: number) => void} setSpeed sets the playback speed: 1 is real time
  * @property {(drone: number) => void} select index of the drone to select, or -1 to clear the selection
  */
@@ -156,6 +160,21 @@ const MAX_PICTURE_RATIO = 3;
 const KEY_READOUT_MS = 1500;
 // The timeline readout keeps this much room from the ends of the transport bar, CSS pixels.
 const READOUT_EDGE = 8;
+
+// The keys of the View menu. The menu shows each key beside its view; a test checks that the
+// menu and this list match.
+/** @type {Map<string, CameraView>} */
+export const VIEW_KEYS = new Map([
+  ['0', 'show'],
+  ['1', 'front'],
+  ['2', 'side'],
+  ['3', 'top'],
+  ['4', 'audience'],
+  ['f', 'focus'],
+]);
+
+// Shift with the left or the right arrow key moves the playhead this far, seconds.
+const KEY_STEP_SECONDS = 1;
 
 // A message shows this long, milliseconds. A message with an Undo or a Redo button stays
 // longer, so that the user has time to read it and to click the button.
@@ -229,6 +248,7 @@ export function createUi(actions) {
       if (menu.open && !menu.contains(/** @type {Node} */ (event.target))) menu.open = false;
     }
   });
+  const shortcuts = wireShortcuts(mac);
   byId('new-show').addEventListener('click', actions.newShow);
   byId('export-project').addEventListener('click', () => {
     download(PROJECT_FILE_NAME, actions.projectText());
@@ -330,8 +350,9 @@ export function createUi(actions) {
   /** The time that the scrubber shows, to set it only when it changes. */
   let shownTime = NaN;
   play.addEventListener('click', actions.togglePlay);
-  byId('previous-formation').addEventListener('click', () => actions.jump(-1));
-  byId('next-formation').addEventListener('click', () => actions.jump(1));
+  // The readout over the timeline tells where a jump went.
+  byId('previous-formation').addEventListener('click', () => timeline.showAt(actions.jump(-1)));
+  byId('next-formation').addEventListener('click', () => timeline.showAt(actions.jump(1)));
   const speed = /** @type {HTMLSelectElement} */ (byId('speed'));
   speed.addEventListener('change', () => {
     actions.setSpeed(Number(speed.value));
@@ -394,12 +415,38 @@ export function createUi(actions) {
       return;
     }
 
-    // The arrow keys jump to the previous or the next formation, but not in a control that
-    // uses them: a box, a slider, a list, or the tabs.
-    if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      if (target.closest('input, select, textarea, [role="tab"]')) return;
+    // The other keys work with no Ctrl, Alt, or ⌘, and not in a control that uses them: a box,
+    // a slider, a list, or the tabs. The readout over the timeline tells where a key moved
+    // the playhead.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const inControl = target.closest('input, select, textarea, [role="tab"]') !== null;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      if (inControl) return;
       event.preventDefault();
-      actions.jump(event.key === 'ArrowLeft' ? -1 : 1);
+      const direction = event.key === 'ArrowLeft' ? -1 : 1;
+      // With Shift the playhead moves a little. Without it, it jumps to a formation.
+      timeline.showAt(event.shiftKey ? actions.seekBy(direction * KEY_STEP_SECONDS) : actions.jump(direction));
+      return;
+    }
+    if (event.key === 'Home' || event.key === 'End') {
+      if (inControl) return;
+      event.preventDefault();
+      timeline.showAt(actions.seek(event.key === 'Home' ? 0 : Infinity));
+      return;
+    }
+    if (event.key === '?') {
+      if (inControl) return;
+      event.preventDefault();
+      closeMenus();
+      shortcuts.open();
+      return;
+    }
+    const cameraView = VIEW_KEYS.get(key);
+    if (cameraView && !event.repeat) {
+      if (inControl) return;
+      event.preventDefault();
+      closeMenus();
+      actions.showView(cameraView);
       return;
     }
 
@@ -671,6 +718,29 @@ function wireNotice(actions) {
   }
 
   return { show, hide };
+}
+
+/**
+ * Connects the dialog that lists the keyboard shortcuts. The ? key and an item of the Project
+ * menu open it.
+ * @param {boolean} mac true on a Mac, where undo and redo use the ⌘ key
+ */
+function wireShortcuts(mac) {
+  const dialog = /** @type {HTMLDialogElement} */ (byId('shortcuts'));
+  if (mac) {
+    for (const key of /** @type {NodeListOf<HTMLElement>} */ (dialog.querySelectorAll('kbd[data-mac]'))) {
+      key.textContent = key.dataset.mac ?? key.textContent;
+    }
+  }
+  const open = () => {
+    if (dialog.open) return;
+    dialog.showModal();
+    // The browser gives the Close button the focus, and on a short screen it scrolls the list
+    // down to the button. The list starts at its top.
+    dialog.scrollTop = 0;
+  };
+  byId('show-shortcuts').addEventListener('click', open);
+  return { open };
 }
 
 /**
@@ -1460,12 +1530,18 @@ function buildTimeline(track, strip, scrub, actions) {
   };
   document.addEventListener('pointerup', endDrag);
   document.addEventListener('pointercancel', endDrag);
-  scrub.addEventListener('input', () => {
-    const time = scrub.valueAsNumber;
+
+  /**
+   * Shows the readout at the playhead, with no line, after the scrubber, a key, or a button
+   * moved the playhead. A key or a button moves it with no pointer on the track, so then the
+   * readout goes after a moment.
+   * @param {number} time seconds
+   */
+  function showAt(time) {
     showReadout(time, placeOf(time), false);
-    // A key moves the playhead with no pointer, so the readout goes after a moment.
     if (!dragging && !hovering) hideTimer = setTimeout(hideReadout, KEY_READOUT_MS);
-  });
+  }
+  scrub.addEventListener('input', () => showAt(scrub.valueAsNumber));
 
   /**
    * @param {import('./state.js').State} state
@@ -1551,7 +1627,7 @@ function buildTimeline(track, strip, scrub, actions) {
     flights.forEach((flight, index) => flight.classList.toggle('looping', index === step));
   }
 
-  return { show, showLoop };
+  return { show, showLoop, showAt };
 }
 
 const TAB_NAMES = ['show', 'fleet', 'drones'];

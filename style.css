@@ -1396,6 +1396,27 @@ body.showtime #notice {
   background: var(--control-hover);
 }
 
+/* A key on the keyboard. */
+kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--control);
+  color: var(--text);
+  font: 500 11px/16px system-ui, -apple-system, "Segoe UI", sans-serif;
+  text-align: center;
+}
+
+/* The key of a menu item sits at the right end of the item. */
+.menu-items button kbd {
+  float: right;
+  margin-left: 12px;
+  color: var(--muted);
+}
+
 .menu-heading {
   margin: 4px 0 0;
   padding: 8px 10px 2px;
@@ -1497,6 +1518,49 @@ dialog .fields {
   border-color: transparent;
   background: var(--accent);
   color: #04121c;
+}
+
+/* The list of keyboard shortcuts: its groups side by side when the dialog is wide enough. */
+#shortcuts {
+  width: min(680px, calc(100vw - 32px));
+}
+
+.shortcut-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0 28px;
+}
+
+.shortcut-groups h3 {
+  margin: 12px 0 8px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.shortcut-groups dl {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+}
+
+.shortcut-groups dl div {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+
+.shortcut-groups dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.shortcut-groups dd {
+  margin: 0;
+  line-height: 1.4;
 }
 
 .banner {

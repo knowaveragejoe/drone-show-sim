@@ -53,12 +53,13 @@
         <details id="view-menu" class="menu">
           <summary title="Move the camera to a view of the show or of the selected formation">View</summary>
           <div class="menu-items">
-            <button type="button" data-view="show" title="See every formation from the start direction">Whole show</button>
+            <button type="button" data-view="show" aria-keyshortcuts="0" title="See every formation from the start direction">Whole show<kbd class="mouse-only" aria-hidden="true">0</kbd></button>
+            <button type="button" data-view="focus" aria-keyshortcuts="F" title="Look closer at the selected drone, or at the selected formation when no drone is selected. The camera keeps its direction. A double-click on a drone does the same.">Focus on selection<kbd class="mouse-only" aria-hidden="true">F</kbd></button>
             <p class="menu-heading">Selected formation</p>
-            <button type="button" data-view="front" title="Look straight at the formation from the audience side">Front</button>
-            <button type="button" data-view="side" title="Look at the formation from the right side">Side</button>
-            <button type="button" data-view="top" title="Look down on the formation from above">Top</button>
-            <button type="button" data-view="audience" title="Move the camera into the crowd and aim it at the formation">Audience</button>
+            <button type="button" data-view="front" aria-keyshortcuts="1" title="Look straight at the formation from the audience side">Front<kbd class="mouse-only" aria-hidden="true">1</kbd></button>
+            <button type="button" data-view="side" aria-keyshortcuts="2" title="Look at the formation from the right side">Side<kbd class="mouse-only" aria-hidden="true">2</kbd></button>
+            <button type="button" data-view="top" aria-keyshortcuts="3" title="Look down on the formation from above">Top<kbd class="mouse-only" aria-hidden="true">3</kbd></button>
+            <button type="button" data-view="audience" aria-keyshortcuts="4" title="Move the camera into the crowd and aim it at the formation">Audience<kbd class="mouse-only" aria-hidden="true">4</kbd></button>
           </div>
         </details>
         <button id="showtime" type="button" title="Watch the whole show full screen, from the crowd">
@@ -130,7 +131,7 @@
           </div>
         </div>
       </div>
-      <p id="view-hint"><span class="mouse-only">Drag to orbit · Right-drag to pan · Scroll to zoom · Click a drone to select it</span><span class="touch-only">Drag to orbit · Pinch to zoom · Two fingers to pan · Tap a drone to select it</span></p>
+      <p id="view-hint"><span class="mouse-only">Drag to orbit · Right-drag to pan · Scroll to zoom · Click a drone to select it · ? for all keys</span><span class="touch-only">Drag to orbit · Pinch to zoom · Two fingers to pan · Tap a drone to select it</span></p>
       <p id="fatal" role="alert" hidden></p>
     </div>
 
@@ -189,6 +190,7 @@
             <button id="import-project" type="button" title="Load a project file">Import…</button>
             <button id="export-project" type="button" title="Save the project as a file">Export</button>
             <button id="export-drones" type="button" title="Save the show for the software that flies real drones">Export for drones…</button>
+            <button id="show-shortcuts" type="button" class="mouse-only" aria-keyshortcuts="?" title="List the keys that control the page">Keyboard shortcuts<kbd aria-hidden="true">?</kbd></button>
             <p class="menu-heading" id="demos-heading">Demos</p>
             <div id="demo-list" role="group" aria-labelledby="demos-heading"></div>
             <p class="menu-note">The show saves in this browser as you work.<br><span id="version"></span></p>
@@ -372,6 +374,51 @@
       <div class="dialog-buttons">
         <button type="submit" value="cancel">Cancel</button>
         <button type="submit" value="export" class="primary">Export</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="shortcuts" aria-labelledby="shortcuts-title">
+    <form method="dialog">
+      <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+      <div class="shortcut-groups">
+        <div>
+          <section aria-labelledby="keys-playback">
+            <h3 id="keys-playback">Playback</h3>
+            <dl>
+              <div><dt><kbd>Space</kbd></dt><dd>Play or pause</dd></div>
+              <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous or next formation</dd></div>
+              <div><dt><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dt><dd>Back or forward 1 second</dd></div>
+              <div><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>Start or end of the show</dd></div>
+            </dl>
+          </section>
+          <section aria-labelledby="keys-edit">
+            <h3 id="keys-edit">Edit</h3>
+            <dl>
+              <div><dt><kbd data-mac="⌘Z">Ctrl+Z</kbd></dt><dd>Undo</dd></div>
+              <div><dt><kbd data-mac="⇧⌘Z">Ctrl+Shift+Z</kbd></dt><dd>Redo</dd></div>
+              <div><dt><kbd>Esc</kbd></dt><dd>Clear the selection, close a menu, and hide a message</dd></div>
+              <div><dt><kbd>?</kbd></dt><dd>Show this list</dd></div>
+            </dl>
+          </section>
+        </div>
+        <div>
+          <section aria-labelledby="keys-camera">
+            <h3 id="keys-camera">Camera</h3>
+            <dl>
+              <div><dt>Drag</dt><dd>Orbit</dd></div>
+              <div><dt>Right-drag, or <kbd>Shift</kbd> + drag</dt><dd>Pan</dd></div>
+              <div><dt>Wheel</dt><dd>Zoom</dd></div>
+              <div><dt><kbd>0</kbd></dt><dd>Whole show</dd></div>
+              <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dt><dd>Selected formation from the front, the side, above, or the audience seat</dd></div>
+              <div><dt><kbd>F</kbd></dt><dd>Focus on the selected drone, or on the selected formation</dd></div>
+              <div><dt>Double-click a drone</dt><dd>Focus on that drone</dd></div>
+            </dl>
+          </section>
+        </div>
+      </div>
+      <div class="dialog-buttons">
+        <button type="submit" value="close" class="primary">Close</button>
       </div>
     </form>
   </dialog>

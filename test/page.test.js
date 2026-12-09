@@ -7,7 +7,7 @@ import { dirname, join, normalize } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { COMPACT_SCREEN, PICTURE_SIZE } from '../src/ui.js';
+import { COMPACT_SCREEN, PICTURE_SIZE, VIEW_KEYS } from '../src/ui.js';
 import { VERSION } from '../src/version.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -125,4 +125,17 @@ test('the message box is in a live region that stays on the page', () => {
   assert.doesNotMatch(region, /\shidden\b/);
   const box = page.indexOf('<div id="notice"');
   assert.ok(box > start && box < page.indexOf('</div>', start), 'the message box is in the region');
+});
+
+test('the View menu and the list of shortcuts give each view the key that the script uses', () => {
+  const start = page.indexOf('<details id="view-menu"');
+  const menu = page.slice(start, page.indexOf('</details>', start));
+  const buttons = [...menu.matchAll(/<button [^>]*data-view="([^"]+)" aria-keyshortcuts="([^"]+)"[^>]*>[^<]*<kbd[^>]*>([^<]+)<\/kbd>/g)];
+  assert.equal(buttons.length, VIEW_KEYS.size, 'each view of the menu shows its key');
+  for (const [, view, shortcut, shown] of buttons) {
+    assert.equal(shown, shortcut, `${view}: the menu shows the key that its attribute names`);
+    assert.equal(VIEW_KEYS.get(shortcut.toLowerCase()), view, `${view}: the script uses the key ${shortcut}`);
+  }
+  const dialog = page.slice(page.indexOf('<dialog id="shortcuts"'), page.indexOf('</dialog>', page.indexOf('<dialog id="shortcuts"')));
+  for (const key of VIEW_KEYS.keys()) assert.ok(dialog.includes(`<kbd>${key.toUpperCase()}</kbd>`), `the list of shortcuts has ${key}`);
 });
