@@ -244,6 +244,52 @@ export function setAudienceView(camera, points, aspect) {
 }
 
 /**
+ * Projects points as a person at the audience seat sees them, when the person looks at the
+ * middle of the points. Each point gets its place across the view (positive to the right) and
+ * up the view (positive up), as the tangent of its angle from the line of sight. The storyboard
+ * draws a small picture of each formation from these places.
+ * @param {ArrayLike<number>} points xyz per point
+ * @param {number} count number of points
+ * @param {Float32Array} out across and up per point; NaN for a point that is not in front of
+ *   the seat
+ * @returns {Float32Array} out
+ */
+export function seatView(points, count, out) {
+  if (count === 0) return out;
+  const [ex, ey, ez] = AUDIENCE_SEAT;
+  let mx = 0;
+  let my = 0;
+  let mz = 0;
+  for (let i = 0; i < count * 3; i += 3) {
+    mx += points[i];
+    my += points[i + 1];
+    mz += points[i + 2];
+  }
+  const cx = mx / count - ex;
+  const cy = my / count - ey;
+  const cz = mz / count - ez;
+  const yaw = Math.atan2(cx, cy);
+  const pitch = Math.atan2(cz, Math.hypot(cx, cy));
+  const forward = [Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)];
+  const right = [Math.cos(yaw), -Math.sin(yaw)];
+  const up = [-Math.sin(yaw) * Math.sin(pitch), -Math.cos(yaw) * Math.sin(pitch), Math.cos(pitch)];
+  for (let drone = 0; drone < count; drone++) {
+    const dx = points[drone * 3] - ex;
+    const dy = points[drone * 3 + 1] - ey;
+    const dz = points[drone * 3 + 2] - ez;
+    const depth = dx * forward[0] + dy * forward[1] + dz * forward[2];
+    if (depth <= 0) {
+      out[drone * 2] = NaN;
+      out[drone * 2 + 1] = NaN;
+      continue;
+    }
+    out[drone * 2] = (dx * right[0] + dy * right[1]) / depth;
+    out[drone * 2 + 1] = (dx * up[0] + dy * up[1] + dz * up[2]) / depth;
+  }
+  return out;
+}
+
+/**
  * The axes of the camera in world space, for a shader that draws the sky and the ground.
  * @param {Camera} camera
  * @returns {{eye: number[], forward: number[], right: number[], up: number[], tanHalfFovY: number}}

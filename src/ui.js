@@ -10,6 +10,7 @@ import {
   landingProblems,
   speedAt,
 } from './plan.js';
+import { seatView } from './camera.js';
 import { DEMOS } from './demos.js';
 import { EXPORT_FORMATS, frameTimes } from './export.js';
 import { gridCell } from './motion.js';
@@ -21,6 +22,7 @@ import {
   COLOR_PATTERNS,
   FLEET_FIELDS,
   FORMATION_FIELDS,
+  MAX_DRONES,
   MAX_FORMATIONS,
   MOTION_FIELDS,
   PROJECT_FILE_NAME,
@@ -138,6 +140,19 @@ const SWIPE_LENGTH = 24;
 // The browser storage key of the groups that the user folded. A fold is a convenience of one
 // viewer, so it is not part of the project.
 const FOLDS_KEY = 'drone-show-sim:folded';
+
+// The picture of a formation in the storyboard is this many CSS pixels wide and high. The
+// style sheet gives the canvas the same size; a test checks that the two match.
+export const PICTURE_SIZE = 30;
+// The free room at each edge of a picture, CSS pixels.
+const PICTURE_MARGIN = 3;
+// A picture uses at most this many device pixels for each CSS pixel.
+const MAX_PICTURE_RATIO = 3;
+
+// After a key moves the playhead, the timeline readout stays this long, milliseconds.
+const KEY_READOUT_MS = 1500;
+// The timeline readout keeps this much room from the ends of the transport bar, CSS pixels.
+const READOUT_EDGE = 8;
 
 /**
  * @param {Actions} actions
@@ -312,7 +327,7 @@ export function createUi(actions) {
   // After all the rows are in the sidebar.
   addHelpButtons([byId('sidebar'), byId('checks'), byId('drone-card'), byId('drone-export')]);
   scrub.addEventListener('input', () => actions.seek(scrub.valueAsNumber));
-  const timeline = buildTimeline(byId('timeline-blocks'), actions);
+  const timeline = buildTimeline(byId('track'), byId('timeline-blocks'), scrub, actions);
 
   const droneCountBadge = byId('drone-count');
   const droneList = buildDroneList(byId('drone-list'), actions.select);
@@ -408,7 +423,7 @@ export function createUi(actions) {
     landingLightsGroup.hidden = !state.landAtEnd;
     landingLights.show(state.landingLights);
     landingStep = state.landAtEnd ? plan.steps.length - 1 : -1;
-    landingName.textContent = `${formations.length} ${shapeLabel(formations[formations.length - 1])} → Landing`;
+    landingName.textContent = flightLabel(formations, -1);
 
     formationTitle.textContent = `Formation ${view.formation + 1} of ${formations.length}`;
     formationFields.show(formation);
@@ -422,10 +437,7 @@ export function createUi(actions) {
     flightLights.show(formation.flightLights);
     // The flight lights of a formation belong to the flight that arrives at it.
     flightStep = view.formation;
-    flightName.textContent =
-      view.formation === 0
-        ? `Takeoff → 1 ${shapeLabel(formation)}`
-        : `${view.formation} ${shapeLabel(formations[view.formation - 1])} → ${view.formation + 1} ${shapeLabel(formation)}`;
+    flightName.textContent = flightLabel(formations, view.formation);
     chase.value = formation.chase;
     chaseBox.hidden = formation.chase === 'off';
     chaseFields.show(formation);
@@ -511,7 +523,10 @@ export function createUi(actions) {
       scrub.value = String(view.time);
       shownTime = view.time;
     }
-    setText(time, `${clock(view.time)} / ${clock(plan.total)}`);
+    const clockText = `${clock(view.time)} / ${clock(plan.total)}`;
+    setText(time, clockText);
+    // A screen reader says the time of the timeline as the readout shows it, not as seconds.
+    if (scrub.getAttribute('aria-valuetext') !== clockText) scrub.setAttribute('aria-valuetext', clockText);
     const playing = String(view.playing);
     if (play.dataset.playing !== playing) play.dataset.playing = playing;
     setText(playLabel, view.playing ? 'Pause' : 'Play');
@@ -885,19 +900,6 @@ function isGradient({ colorPattern }) {
 }
 
 /**
- * The background of a storyboard swatch: the gradient of the formation, in its direction.
- * @param {import('./state.js').Formation} formation
- * @returns {string} empty for a formation that is not a gradient; the swatch then has one color
- */
-function swatchGradient(formation) {
-  const { color, secondColor, colorPattern } = formation;
-  if (colorPattern === 'rising') return `linear-gradient(to top, ${color}, ${secondColor})`;
-  if (colorPattern === 'across') return `linear-gradient(to right, ${color}, ${secondColor})`;
-  if (colorPattern === 'outward') return `radial-gradient(${color}, ${secondColor})`;
-  return '';
-}
-
-/**
  * Name of the shape of a formation, for the storyboard.
  * @param {import('./state.js').Formation} formation
  */
@@ -906,8 +908,87 @@ function shapeLabel({ source }) {
 }
 
 /**
- * Builds the storyboard list: one row per formation, in show order. A drag of the grip at
- * the end of a row moves that formation to a new place.
+ * Names a flight by its two stops: "Takeoff → 1 Sphere", "1 Sphere → 2 Heart", or
+ * "3 Torus → Landing".
+ * @param {import('./state.js').Formation[]} formations
+ * @param {number} formation index of the formation that the flight goes to, or -1 for the landing
+ */
+function flightLabel(formations, formation) {
+  const stop = (/** @type {number} */ index) => `${index + 1} ${shapeLabel(formations[index])}`;
+  if (formation < 0) return `${stop(formations.length - 1)} → Landing`;
+  return `${formation === 0 ? 'Takeoff' : stop(formation - 1)} → ${stop(formation)}`;
+}
+
+/** The places of the drones in a storyboard picture, across and up. */
+const pictureScratch = new Float32Array(MAX_DRONES * 2);
+
+/**
+ * Draws a small picture of a formation as the audience sees it from the audience seat, in the
+ * light colors of its drones.
+ * @param {HTMLCanvasElement} canvas
+ * @param {Float32Array} points position of each drone, xyz
+ * @param {Float32Array} colors light color of each drone, red, green, blue, each 0 to 1
+ * @param {number} count number of drones
+ * @param {number} ratio device pixels for each CSS pixel
+ */
+function drawPicture(canvas, points, colors, count, ratio) {
+  const side = Math.round(PICTURE_SIZE * ratio);
+  // A new size also clears the canvas.
+  canvas.width = side;
+  canvas.height = side;
+  const context = canvas.getContext('2d');
+  if (!context || count === 0) return;
+  const view = seatView(points, count, pictureScratch);
+  let left = Infinity;
+  let right = -Infinity;
+  let low = Infinity;
+  let high = -Infinity;
+  for (let drone = 0; drone < count; drone++) {
+    const x = view[drone * 2];
+    const y = view[drone * 2 + 1];
+    if (Number.isNaN(x)) continue;
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    low = Math.min(low, y);
+    high = Math.max(high, y);
+  }
+  if (left > right) return;
+  // A dot is smaller when more drones share the picture, but at least one CSS pixel.
+  const dot = Math.max(1, Math.round(Math.max(1, Math.min(2.5, PICTURE_SIZE / Math.sqrt(count) / 2)) * ratio));
+  const room = side - 2 * Math.round(PICTURE_MARGIN * ratio) - dot;
+  const span = Math.max(right - left, high - low);
+  const scale = span > 0 ? room / span : 0;
+  const middleX = (left + right) / 2;
+  const middleY = (low + high) / 2;
+  const image = context.createImageData(side, side);
+  const { data } = image;
+  // A large dot leaves out its corners, so it looks round.
+  const round = dot >= 4;
+  for (let drone = 0; drone < count; drone++) {
+    const x = view[drone * 2];
+    if (Number.isNaN(x)) continue;
+    const px = Math.round(side / 2 + (x - middleX) * scale - dot / 2);
+    const py = Math.round(side / 2 - (view[drone * 2 + 1] - middleY) * scale - dot / 2);
+    const red = Math.round(Math.min(1, colors[drone * 3]) * 255);
+    const green = Math.round(Math.min(1, colors[drone * 3 + 1]) * 255);
+    const blue = Math.round(Math.min(1, colors[drone * 3 + 2]) * 255);
+    for (let row = 0; row < dot; row++) {
+      for (let column = 0; column < dot; column++) {
+        if (round && (row === 0 || row === dot - 1) && (column === 0 || column === dot - 1)) continue;
+        const at = ((py + row) * side + px + column) * 4;
+        data[at] = red;
+        data[at + 1] = green;
+        data[at + 2] = blue;
+        data[at + 3] = 255;
+      }
+    }
+  }
+  context.putImageData(image, 0, 0);
+}
+
+/**
+ * Builds the storyboard list: one row per formation, in show order. A row starts with a picture
+ * of its formation. A drag of the grip at the end of a row moves that formation to a new place.
  * @param {HTMLElement} list
  * @param {(index: number) => void} onSelect
  * @param {(from: number, to: number) => void} onMove
@@ -915,6 +996,13 @@ function shapeLabel({ source }) {
 function buildStoryboard(list, onSelect, onMove) {
   /** @type {HTMLButtonElement[]} */
   const rows = [];
+  /**
+   * What the picture of each row shows. A picture changes only with its formation, the drone
+   * count, and the pixel ratio of the screen, and the state is never changed in place, so a
+   * picture is drawn again only when one of the three is new.
+   * @type {{formation: import('./state.js').Formation, count: number, ratio: number}[]}
+   */
+  const drawn = [];
 
   /**
    * A drag of a row by its grip: the place of the row, the place where it would land, the
@@ -990,8 +1078,12 @@ function buildStoryboard(list, onSelect, onMove) {
       const index = rows.length;
       const row = element('button', 'formation-row');
       row.type = 'button';
-      row.append(element('span', 'swatch'), element('span', 'number'), element('span', 'name'));
-      row.append(element('span', 'meta'), element('span', 'problem'));
+      const picture = element('canvas', 'picture');
+      picture.setAttribute('aria-hidden', 'true');
+      // The name, and under it a line about the hold and the lights.
+      const text = element('span', 'text');
+      text.append(element('span', 'name'), element('span', 'meta'));
+      row.append(picture, element('span', 'number'), text, element('span', 'problem'));
       // A grip to drag the row to a new place. The Earlier and Later buttons do the same for
       // the keyboard, so the grip is not in the accessibility tree.
       const grip = element('span', 'grip');
@@ -1012,14 +1104,22 @@ function buildStoryboard(list, onSelect, onMove) {
       rows.push(row);
     }
     while (rows.length > state.formations.length) rows.pop()?.parentElement?.remove();
+    drawn.length = Math.min(drawn.length, rows.length);
+    const ratio = Math.min(MAX_PICTURE_RATIO, window.devicePixelRatio || 1);
 
     state.formations.forEach((formation, index) => {
       const row = rows[index];
-      const [swatch, number, name, meta, problem] = /** @type {HTMLElement[]} */ ([...row.children]);
+      const [picture, number, text, problem] = /** @type {HTMLElement[]} */ ([...row.children]);
+      const [name, meta] = /** @type {HTMLElement[]} */ ([...text.children]);
       const problems = formationProblems(plan, index, state.fleet);
       row.setAttribute('aria-current', String(index === view.formation));
-      swatch.style.color = formation.color;
-      swatch.style.background = swatchGradient(formation);
+      const last = drawn[index];
+      if (!last || last.formation !== formation || last.count !== plan.count || last.ratio !== ratio) {
+        // Step k flies to formation k, so its end is the formation as its hold starts.
+        const step = plan.steps[index];
+        drawPicture(/** @type {HTMLCanvasElement} */ (picture), step.to, step.colors, plan.count, ratio);
+        drawn[index] = { formation, count: plan.count, ratio };
+      }
       number.textContent = String(index + 1);
       name.textContent = shapeLabel(formation);
       const turn = formation.turnRate === 0 ? '' : ` · ${formation.turnRate}°/s`;
@@ -1123,12 +1223,26 @@ function buildFlightLights(list, box, onChange) {
 }
 
 /**
- * Builds the timeline strip: one block per transition and one per hold.
- * The width of a block shows how long it takes.
+ * One block of the timeline, as the timeline readout tells about it.
+ * @typedef {object} TimelinePart
+ * @property {number} end the time when the block ends, seconds
+ * @property {string} name the flight or the formation
+ * @property {string} detail how long it takes, its flight lights, and a spread
+ * @property {string[]} problems
+ * @property {string} hint what a click on the block does
+ */
+
+/**
+ * Builds the timeline strip: one block per transition and one per hold. The width of a block
+ * shows how long it takes. A readout over the strip tells the time and the block under the
+ * mouse pointer, with a thin line at the pointer. While a finger, the mouse, or a key moves the
+ * playhead, the readout tells the time and the block at the playhead.
+ * @param {HTMLElement} track the box of the strip and the playhead
  * @param {HTMLElement} strip
+ * @param {HTMLInputElement} scrub the playhead
  * @param {Actions} actions
  */
-function buildTimeline(strip, actions) {
+function buildTimeline(track, strip, scrub, actions) {
   /** What a click on each block does. @type {(() => void)[]} */
   let clicks = [];
   /** The flight block of each step. @type {HTMLElement[]} */
@@ -1136,6 +1250,111 @@ function buildTimeline(strip, actions) {
   strip.addEventListener('click', (event) => {
     const block = /** @type {HTMLElement} */ (event.target).closest('.block');
     if (block) clicks[Number(/** @type {HTMLElement} */ (block).dataset.block)]();
+  });
+
+  /** The blocks in time order. @type {TimelinePart[]} */
+  let parts = [];
+  let total = 0;
+  const transport = byId('transport');
+  const line = byId('track-pointer');
+  const readout = byId('track-readout');
+  const readoutTime = byId('track-readout-time');
+  const readoutName = byId('track-readout-name');
+  const readoutDetail = byId('track-readout-detail');
+  const readoutProblems = byId('track-readout-problems');
+  const readoutHint = byId('track-readout-hint');
+  /** The part that the readout shows, or null. @type {TimelinePart | null} */
+  let shownPart = null;
+  // The mouse is over the track, at this place.
+  let hovering = false;
+  let hoverX = 0;
+  // A pointer drags the playhead.
+  let dragging = false;
+  let hideTimer = 0;
+
+  /** @param {number} clientX @returns {number} the time at this place of the strip, seconds */
+  function timeAt(clientX) {
+    const { left, width } = strip.getBoundingClientRect();
+    return width > 0 ? Math.min(1, Math.max(0, (clientX - left) / width)) * total : 0;
+  }
+
+  /** @param {number} time @returns {number} the place of this time on the strip, CSS pixels from the window edge */
+  function placeOf(time) {
+    const { left, width } = strip.getBoundingClientRect();
+    return left + (total > 0 ? time / total : 0) * width;
+  }
+
+  /**
+   * Shows the readout over a place of the strip.
+   * @param {number} time seconds
+   * @param {number} clientX CSS pixels from the left edge of the window
+   * @param {boolean} pointer true to also show the line at the mouse pointer
+   */
+  function showReadout(time, clientX, pointer) {
+    clearTimeout(hideTimer);
+    const part = parts.find(({ end }) => time < end) ?? parts[parts.length - 1];
+    if (!part) return;
+    setText(readoutTime, clock(time));
+    if (part !== shownPart) {
+      shownPart = part;
+      readoutName.textContent = part.name;
+      readoutDetail.textContent = part.detail;
+      readoutProblems.replaceChildren(
+        ...part.problems.map((text) => {
+          const item = element('li');
+          item.textContent = text;
+          return item;
+        }),
+      );
+      readoutProblems.hidden = part.problems.length === 0;
+      readoutHint.textContent = part.hint;
+    }
+    // What a click does matters only to a mouse over the strip, not to a moving playhead.
+    readoutHint.hidden = !pointer;
+    readout.hidden = false;
+    // The readout stays inside the transport bar, which is as wide as the 3D view.
+    const box = track.getBoundingClientRect();
+    const bounds = transport.getBoundingClientRect();
+    const half = readout.offsetWidth / 2;
+    const x = Math.min(bounds.right - READOUT_EDGE - half, Math.max(bounds.left + READOUT_EDGE + half, clientX));
+    readout.style.left = `${x - box.left}px`;
+    line.hidden = !pointer;
+    if (pointer) line.style.left = `${clientX - box.left}px`;
+  }
+
+  function hideReadout() {
+    clearTimeout(hideTimer);
+    readout.hidden = true;
+    line.hidden = true;
+  }
+
+  // A touch on a block is a tap, so only the mouse shows the readout without a drag.
+  track.addEventListener('pointermove', (event) => {
+    if (event.pointerType !== 'mouse') return;
+    hovering = true;
+    hoverX = event.clientX;
+    if (!dragging) showReadout(timeAt(hoverX), hoverX, true);
+  });
+  track.addEventListener('pointerleave', (event) => {
+    if (event.pointerType !== 'mouse') return;
+    hovering = false;
+    if (!dragging) hideReadout();
+  });
+  scrub.addEventListener('pointerdown', () => {
+    dragging = true;
+  });
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    if (!hovering) hideReadout();
+  };
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
+  scrub.addEventListener('input', () => {
+    const time = scrub.valueAsNumber;
+    showReadout(time, placeOf(time), false);
+    // A key moves the playhead with no pointer, so the readout goes after a moment.
+    if (!dragging && !hovering) hideTimer = setTimeout(hideReadout, KEY_READOUT_MS);
   });
 
   /**
@@ -1150,6 +1369,8 @@ function buildTimeline(strip, actions) {
     const blocks = [];
     clicks = [];
     flights = [];
+    parts = [];
+    total = plan.total;
     plan.steps.forEach((step, index) => {
       const landing = step.formation < 0;
       const select = () => actions.selectFormation(step.formation);
@@ -1161,39 +1382,55 @@ function buildTimeline(strip, actions) {
       const problems = landing
         ? landingProblems(step, minSpacing)
         : formationProblems(plan, step.formation, state.fleet);
+      // The lift-off and the touchdown are legs of their own, so only the other legs tell
+      // that the fleet spreads out.
+      const spread = step.legs.filter((leg) => !leg.delays).length > 1;
 
       const flight = element('div', 'block flight');
       flight.style.flexGrow = String(step.duration);
       flight.style.setProperty('--from', colorBefore);
       flight.style.setProperty('--to', colorAfter);
       flight.dataset.lights = step.lights.effect;
-      flight.title = [landing ? 'Landing' : `Flight to formation ${step.formation + 1}`]
-        .concat(
-          `${step.duration.toFixed(1)} s`,
-          step.lights.effect === 'blend' ? [] : `Lights: ${FLIGHT_EFFECTS[step.lights.effect]}`,
-          step.legs.length > 1 ? 'The drones spread out to pass' : [],
-          'Click to preview the flight',
-          problems,
-        )
-        .join('. ');
       flight.classList.toggle('problem', problems.length > 0);
       flight.dataset.block = String(clicks.push(preview) - 1);
       flights.push(flight);
       blocks.push(flight);
+      parts.push({
+        end: step.start + step.duration,
+        name: flightLabel(formations, step.formation),
+        detail: [
+          `Flight, ${step.duration.toFixed(1)} s`,
+          ...(step.lights.effect === 'blend' ? [] : [FLIGHT_EFFECTS[step.lights.effect]]),
+          ...(spread ? ['the fleet spreads out to pass'] : []),
+        ].join(' · '),
+        problems,
+        hint: landing ? 'Click to preview the landing.' : 'Click to preview the flight.',
+      });
 
       if (!landing) {
         const hold = element('div', 'block hold');
         hold.style.flexGrow = String(step.hold);
         hold.style.setProperty('--to', colorAfter);
         hold.textContent = String(step.formation + 1);
-        hold.title = `Formation ${step.formation + 1}: ${shapeLabel(formations[step.formation])}. Hold ${step.hold} s`;
         hold.classList.toggle('current', current);
         hold.classList.toggle('problem', problems.length > 0);
         hold.dataset.block = String(clicks.push(select) - 1);
         blocks.push(hold);
+        parts.push({
+          end: step.start + step.duration + step.hold,
+          name: `${step.formation + 1} ${shapeLabel(formations[step.formation])}`,
+          detail: `Hold, ${step.hold} s`,
+          problems,
+          hint: 'Click to edit the formation.',
+        });
       }
     });
     strip.replaceChildren(...blocks);
+    // The parts are new, so the readout fills itself again. A click on a block changes the
+    // show while the mouse is still over the strip.
+    shownPart = null;
+    if (hovering && !dragging) showReadout(timeAt(hoverX), hoverX, true);
+    else hideReadout();
   }
 
   /**

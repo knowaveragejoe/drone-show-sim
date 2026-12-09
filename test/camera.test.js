@@ -17,6 +17,7 @@ import {
   panCamera,
   pinchStep,
   pixelsPerMeter,
+  seatView,
   setAudienceView,
   setFixedView,
   viewProjection,
@@ -162,6 +163,50 @@ test('the Audience view keeps the field of view and orbits about the formation',
   // The orbit target is on the line of sight, as far away as the middle of the formation.
   const middle = Math.hypot(0 - AUDIENCE_SEAT[0], 0 - AUDIENCE_SEAT[1], 60 - AUDIENCE_SEAT[2]);
   assert.ok(Math.abs(camera.distance - middle) < 1e-9);
+});
+
+test('the seat view shows a formation as the audience sees it', () => {
+  // A ring of 36 points with a radius of 20 m at a height of 60 m: flat, or upright and
+  // facing the audience.
+  const ring = (/** @type {boolean} */ upright) => {
+    const points = [];
+    for (let i = 0; i < 36; i++) {
+      const angle = (i / 36) * 2 * Math.PI;
+      const a = 20 * Math.cos(angle);
+      const b = 20 * Math.sin(angle);
+      points.push(a, upright ? 0 : b, 60 + (upright ? b : 0));
+    }
+    return points;
+  };
+  const extent = (/** @type {number[]} */ points) => {
+    const count = points.length / 3;
+    const view = seatView(points, count, new Float32Array(count * 2));
+    let width = 0;
+    let height = 0;
+    for (let i = 0; i < count; i++) {
+      for (let j = 0; j < count; j++) {
+        width = Math.max(width, view[i * 2] - view[j * 2]);
+        height = Math.max(height, view[i * 2 + 1] - view[j * 2 + 1]);
+      }
+    }
+    return { width, height };
+  };
+  // The audience looks up at the rings. The upright ring looks almost round, and the flat
+  // ring looks flat.
+  const upright = extent(ring(true));
+  const flat = extent(ring(false));
+  assert.ok(upright.height / upright.width > 0.85, `${upright.height / upright.width}`);
+  assert.ok(flat.height / flat.width < 0.6, `${flat.height / flat.width}`);
+
+  // Right is right, and up is up.
+  const view = seatView([10, 0, 60, -10, 0, 60, 0, 0, 70, 0, 0, 50], 4, new Float32Array(8));
+  assert.ok(view[0] > 0 && view[2] < 0);
+  assert.ok(view[5] > 0 && view[7] < 0);
+
+  // A point behind the seat is not in the view.
+  const behind = seatView([0, 0, 60, 0, AUDIENCE_SEAT[1] - 50, 2], 2, new Float32Array(4));
+  assert.ok(Number.isFinite(behind[0]) && Number.isFinite(behind[1]));
+  assert.ok(Number.isNaN(behind[2]) && Number.isNaN(behind[3]));
 });
 
 test('fingers that move apart zoom in, and fingers that move together pan', () => {

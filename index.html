@@ -141,7 +141,16 @@
       </div>
       <div id="track">
         <div id="timeline-blocks"></div>
+        <div id="track-pointer" aria-hidden="true" hidden></div>
         <input id="scrub" type="range" min="0" max="1" step="any" aria-label="Timeline">
+        <!-- The time and the block under the mouse pointer, or at the playhead while it moves.
+             The time readout and the value text of the playhead tell a screen reader the same. -->
+        <div id="track-readout" aria-hidden="true" hidden>
+          <p><strong id="track-readout-time"></strong> <span id="track-readout-name"></span></p>
+          <p id="track-readout-detail"></p>
+          <ul id="track-readout-problems" hidden></ul>
+          <p id="track-readout-hint"></p>
+        </div>
       </div>
       <output id="time"></output>
       <select id="speed" title="Playback speed" aria-label="Playback speed">

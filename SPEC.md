@@ -693,9 +693,9 @@ The explanation is the `title` of the row, not of its control, so that the scrip
 
 | Section | Contents |
 |---|---|
-| Storyboard | One row per formation: color (a gradient shows both colors in its direction), number, shape name, hold time, turn rate, the swings, the flight light effect when it is not Blend, a chase marker, and a problem marker. Icon buttons in the section header: add, move earlier, move later, remove. Land at the end toggle. Landing lights, shown only when the show lands, with the flight ("3 Torus → Landing"), a Preview button, and the settings of the chosen effect. |
+| Storyboard | One row per formation: a picture of the formation (see Storyboard), number, shape name, and a problem marker. Under the name, a line with the hold time, turn rate, the swings, the flight light effect when it is not Blend, and a chase marker. Icon buttons in the section header: add, duplicate, move earlier, move later, remove. Land at the end toggle. Landing lights, shown only when the show lands, with the flight ("3 Torus → Landing"), a Preview button, and the settings of the chosen effect. |
 | Formation | The settings of the formation that is selected in the storyboard: shape selector with an OBJ import button, up axis selector, size, center height, yaw, tilt forward, tilt sideways, hold time. Spacing readout and Fit button. |
-| Colors and lights | Color, color pattern, flight lights, light chase pattern. For a gradient: the second color. Under the flight lights: the flight that they belong to, for example "1 Sphere → 2 Heart" or "Takeoff → 1 Sphere", with a Preview button, and then the settings of the chosen effect (stage 9b). When the chase is on: chase bands and chase speed. The Drawing colors pattern is in the list only for an SVG drawing. An imported SVG drawing starts with its drawing colors. A change to a shape that is not an SVG drawing sets Drawing colors back to Solid. |
+| Colors and lights | Color, color pattern, flight lights, light chase pattern. For a gradient: the second color. Under the flight lights: the flight that they belong to, for example "1 Sphere → 2 Heart" or "Takeoff → 1 Sphere", with a Preview button, and then the settings of the chosen effect (stage 9b). The name of the flight starts right after its short label, Flight, so that it gets most of the line. When the chase is on: chase bands and chase speed. The Drawing colors pattern is in the list only for an SVG drawing. An imported SVG drawing starts with its drawing colors. A change to a shape that is not an SVG drawing sets Drawing colors back to Solid. |
 | Motion in the hold | Turn rate. Sway, rock, and roll, each an angle with a swing time. A swing time shows only when its angle is not 0. |
 
 ### Fleet tab
@@ -717,10 +717,20 @@ The explanation is the `title` of the row, not of its control, so that the scrip
 
 The status line says "All checks pass", or counts the problems.
 The problem list names each one in words, for example "Formation 2: Targets are below the ground."
-It shows four lines at most, and a last line counts the rest.
+It shows four problems at most, and a last line counts the rest. A problem takes as many lines as its words need, so no problem is cut short.
 Each problem is a button. A click on it moves the timeline to the problem, pauses the show, shows the formation in the sidebar, and marks the drones that cause it (stage 10). For two drones that come too close, it also selects the first of them, so its route shows how they meet. The marks go away at a change of the project, at Escape, at a click on empty space in the 3D view, and in Showtime.
 
 ### Storyboard
+
+Each row starts with a picture of its formation: the targets as its hold starts, as a person at the audience seat sees them, in the light colors of the drones, on a dark tile 30 px wide.
+
+- `seatView` in `camera.js` projects the targets: the person looks at the middle of the targets, and each target gets its place across and up the view. So a disc that lies flat looks like a thin ellipse, as it does from the crowd, and a drawing that faces the audience looks as it is drawn.
+- The picture fits the targets into the tile with the same scale across and up, and 3 px of room at each edge.
+- Each drone is a square dot, one CSS pixel or larger. The dots are smaller when more drones share the picture: 30 px ÷ √count ÷ 2, at most 2.5 px. A dot of 4 device pixels or more leaves out its corners, so it looks round.
+- The canvas has the pixel ratio of the screen, at most 3, so the picture is sharp on every screen. The script writes the pixels directly, with no color text to read.
+- A picture changes only with its formation, the drone count, and the pixel ratio. The state is never changed in place, so the storyboard draws a picture again only when one of the three is a new value.
+
+The pictures are the marching band from the stands: each one shows the picture that the band makes on the field.
 
 A click on a storyboard row selects that formation.
 The Formation section then shows its settings, and the timeline moves to the start of its hold, so the 3D view shows the formation.
@@ -930,12 +940,27 @@ The playback speed is 0.5×, 1×, 2×, or 4×. It is part of the view, not of th
 The timeline strip shows the whole show.
 Each transition and each hold is one block, and the width of a block shows how long it takes.
 A hold block has the number and the color of its formation.
-The tooltip of a transition block gives its time, names its flight light effect when it is not Blend, says when the drones spread out to pass, and lists its problems.
 A transition block blends from the color of the old formation to the color of the new one. The block of a flight with an effect shows the effect: a dark flight is dark in the middle, a glimmer has small sparks, a starburst starts with a white flash, a color wave has rainbow bands, bands have white stripes, a pulse has a row of beats, a dissolve goes from the old color to the new one through a scatter of sparks, and a speed glow is brightest in the middle.
 A red line under a block marks a problem.
 
 The playhead is a white line with a knob. A drag on the playhead moves the timeline.
 The playhead is the thumb of a range input that lies on top of the strip. Only the thumb takes the pointer, so a click on a block reaches the block.
+The playhead gives a screen reader the time as the time readout shows it, for example "1:05.3 / 2:01.5" (`aria-valuetext`), not a number of seconds.
+
+A readout over the strip tells about one moment of the show:
+
+| Line | Content |
+|---|---|
+| First | The time, and the name of the block: a flight as "1 Sphere → 2 Heart", "Takeoff → 1 Sphere", or "3 Torus → Landing", and a hold as "2 Heart". |
+| Second | "Flight" or "Hold", and its length. For a flight, also its flight light effect when it is not Blend, and "the fleet spreads out to pass" when it does. The lift-off and the touchdown are legs of their own, so only the other legs count for the spread. |
+| Then | The problems of the block, in red, if any. |
+| Last | What a click on the block does: preview the flight or the landing, or edit the formation. |
+
+- The mouse: the readout follows the pointer over the strip and tells about the moment under it. A thin white line marks the pointer.
+- A drag of the playhead, with the mouse or a finger: the readout follows the playhead, with no line and no last line. A finger does not move without a touch, so only a drag shows the readout on a touch screen.
+- A key that moves the playhead: the readout shows at the playhead for 1.5 s.
+- The readout stays inside the transport bar. A change of the show while the mouse is over the strip fills the readout again with the new blocks.
+- The blocks have no tooltips, so only one box shows.
 A click on a hold block selects its formation. A click on a flight block previews that flight, and the sidebar shows the formation that it flies to. A click on the landing block previews the landing.
 
 A preview plays one flight again and again, so the user can see its flight lights while they change them. It starts 1 s before the flight, in the hold before it, and ends 1.5 s after the flight, in the hold after it, so the change of picture shows; the start and the end of the show limit it. At its end it starts again. Pause and play keep the preview, and the playback speed applies. The flight block of the preview has an outline in the accent color, and its Preview button says Stop. The preview stops at a second click on its block or its button, a drag of the playhead, Previous or Next, a click on a storyboard row or a hold block, and Showtime. A change of the project keeps the preview of the same step.
@@ -1140,7 +1165,7 @@ src/
   motion.js       takeoff grid, trapezoid timing, closest approach, turn and swing profiles, pose rotation
   mat4.js         matrix helpers for the camera
   export.js       export for drones: samples the show, writes the Skybrush CSV files and the ZIP file, or the VVIZ file
-  camera.js       orbit camera, the frame of a show, the audience seat shot, the views of the View menu and the flight to them, and mouse and touch input
+  camera.js       orbit camera, the frame of a show, the audience seat shot and the seat view of the storyboard pictures, the views of the View menu and the flight to them, and mouse and touch input
   demos.js        the list of demo shows
   renderer.js     WebGL2 shaders, buffers, and draw calls: scenery, lines, and lights
   scenery.js      the people of the crowd and the stars
@@ -1179,10 +1204,10 @@ No `npm install` is necessary.
 | `obj.js` | Triangles, faces with four corners, negative indices, up axis. |
 | `svg.js` | Each path command, compact numbers and arc flags, smooth curves, arcs on each side, the error rule, each transform and their order, each basic shape, nested groups, skipped elements, namespaces, the orientation and scale of the cloud. Each color format, stroke before fill, the style attribute, colors from groups, `currentColor`, and the color of each cloud point. |
 | `history.js` | Undo and redo, quick changes of one field merge, the time window, an undo ends a merge run, the step limit. |
-| `camera.js` | The frame of a show: the aim at the middle of the formations, the start direction, the start distance for a short show, and a larger distance for a tall show. The audience seat shot: every point in the view, the horizon in the lower quarter, the narrowest view for a small show, no horizon for a tall show and the middle for a show that does not fit, a turn toward a show to one side. Easing by time and not by frames. The camera eye at the seat, the axes, and the Audience view. Each fixed view, in a wide and in a narrow view: every target in the frame, and the outermost one at its edge. The direction of the front, the side, and the top view, with the audience side at the bottom of the top view. A camera flight: its two ends, the short way around, the distance by equal factors, and an ease that starts and ends at rest. A pinch: fingers apart zoom in, together zoom out, a move together pans, two fingers at one point do not zoom. A pan: the scene follows the pointer, a sideways pan keeps the height, and the target stays above the ground. |
+| `camera.js` | The frame of a show: the aim at the middle of the formations, the start direction, the start distance for a short show, and a larger distance for a tall show. The audience seat shot: every point in the view, the horizon in the lower quarter, the narrowest view for a small show, no horizon for a tall show and the middle for a show that does not fit, a turn toward a show to one side. Easing by time and not by frames. The camera eye at the seat, the axes, and the Audience view. The seat view of the storyboard pictures: an upright ring looks almost round and a flat ring looks flat, right is right and up is up, and a point behind the seat is not in the view. Each fixed view, in a wide and in a narrow view: every target in the frame, and the outermost one at its edge. The direction of the front, the side, and the top view, with the audience side at the bottom of the top view. A camera flight: its two ends, the short way around, the distance by equal factors, and an ease that starts and ends at rest. A pinch: fingers apart zoom in, together zoom out, a move together pans, two fingers at one point do not zoom. A pan: the scene follows the pointer, a sideways pan keeps the height, and the target stays above the ground. |
 | `scenery.js` | The crowd: its size, its area, the spacing of the people, the clear space at the seat, heights, phones, a denser front. The audience area: every person and the seat inside it, with 2 m of room inside the barrier, and its front edge toward the show. The stars: unit directions above 4°, a few bright ones. Both are the same each time. |
 | `demos.test.js` | Each demo has a name, a line, and a relative URL of a file in `demos/`. The list and the folder match. Each demo loads like an imported project file and passes every check. |
-| `page.test.js` | Each readout of the drone card has an explanation on its row. The module preload list equals the modules that the page imports. Every link that the page loads is relative and is a file. The link preview picture is on the site and has the size that its tags give. The version is the last milestone that is done. The script and the style sheet use the same width for the phone layout, and the style sheet has each height of the sheet. Each explanation in the sidebar is on its row, not on its control. Each readout of the Checks panel has an explanation. |
+| `page.test.js` | Each readout of the drone card has an explanation on its row. The script draws the storyboard pictures at the size that the style sheet gives them. The module preload list equals the modules that the page imports. Every link that the page loads is relative and is a file. The link preview picture is on the site and has the size that its tags give. The version is the last milestone that is done. The script and the style sheet use the same width for the phone layout, and the style sheet has each height of the sheet. Each explanation in the sidebar is on its row, not on its control. Each readout of the Checks panel has an explanation. |
 | `export.js` | Each format starts with one of its own frame rates. The grid of a VVIZ file reaches the end of the show. The kept samples leave out a straight run, keep each corner, leave out a steady value, and keep noise within the tolerance. A VVIZ file read back by the rules of the format: each position within its tolerance with the VVIZ axes, each color within 1, ids from 0, and few light actions for a steady light. The export gives a ZIP file for Skybrush CSV and JSON text for VVIZ. The frame times at each frame rate, with the end of the show as the last frame. Each sample against the position and the light of the planner, the start and the end on the ground. Coordinates with centimeters and no minus sign at zero. The CSV file: the header and the form of each line, each coordinate as the text function writes it, and each time and color in digits, also for edge values. The CRC-32 check value, and the CRC of each length from 0 to 40 against a bitwise CRC. A ZIP file read back field by field: names in UTF-8, the CRC of each file, deflate, the date and the time. The export holds one file per drone and no other file. |
 | `autosave.js` | A saved project loads again, one save for many quick changes, the delay, no storage, saved text that is not valid, a failed save. Pairings go through storage unchanged, and a later planner that starts from them gives the same plan. Pairings that are broken are dropped or repaired. |
 | `state.js` | A duplicate: a copy of the formation right after it, with the others the same. A move: the formation at its new place, the others in their order. Export then import gives the same state. Import rejects bad files. Version 1 files load. A file with no spread setting gets the spread. A file with no vertical spacing has one spacing, and a file with no hover height flies straight from the grid. A file with no color pattern gets one solid color. Drawing colors need an SVG drawing. A file with no flight lights keeps the lights on. A file with only the name of the effect and a dark level beside it keeps both. Flight lights with some settings get the fallbacks of the others. Export then import keeps the flight lights. Import rejects a bad effect, a bad choice (also a pulse style), a bad color, and a number out of range. |
@@ -1336,6 +1361,7 @@ Claude checks each milestone before the next one starts. Each milestone is one o
 | 40 | VVIZ export | Export for drones can also save a VVIZ file for Finale 3D. It gives positions 10 times each second and lights at the frame rate, and it leaves out the samples that a straight line between kept samples gives within 2 cm and 1 of 255. | Done |
 | 41 | Speed | The planner, the export, the page, and the tests are faster, with the same results: a cold plan 1.2 to 1.6 times, a change at 1,000 drones 1.4 to 2 times, the export 1.3 to 1.6 times, one layout for each frame, not two, and the unit tests 1.7 times. In a fleet of 10 drones or fewer, the optimization no longer misses near picks. The section Performance gives the measurements. | Done |
 | 42 | Drone card | A click on a drone shows a card over the 3D view: what the drone does now, its position, height, speed, light, and the grid cells that it lifts off from and lands on. On a computer or a tablet it sits under the Checks panel; on a phone it is a strip at the bottom of the 3D view. A close button clears the selection. | Done |
+| 43 | Storyboard pictures and timeline readout | Each storyboard row shows a picture of its formation as the audience sees it, in its light colors, with the name in full and a line of details under it. A readout over the timeline tells the time and the block under the mouse, or at the playhead while a mouse, a finger, or a key moves it. The name of a flight and the problems of the Checks panel are no longer cut short. | Done |
 
 ## Known limits
 
@@ -1366,7 +1392,8 @@ Claude checks each milestone before the next one starts. Each milestone is one o
 - The glare is part of each point, not a bloom of the whole picture. A point whose center leaves the view loses its glare at once.
 - The hills are at a fixed distance on a ring, and the scenery has no moon, no clouds, and no shadows.
 - A browser can refuse full screen, for example in a frame, or Safari on an iPhone, which gives full screen only to a video. Showtime then runs in the window, with the toolbars of the browser.
-- A touch screen shows the explanations of the sidebar rows and of the Checks panel readouts through their help buttons, but not the tooltips of the buttons, the timeline blocks, and the storyboard rows. Those are only in this file and in the README.
+- A touch screen shows the explanations of the sidebar rows and of the Checks panel readouts through their help buttons, but not the tooltips of the buttons and the storyboard rows. Those are only in this file and in the README. The timeline readout shows on a touch screen only while a finger drags the playhead, not for a tap on a block.
+- A storyboard picture shows the formation as its hold starts. It does not show the turn, the swings, the light chase, or the flight lights.
 - The layout follows the width of the window only. A phone turned on its side is wider than 720 px, so it gets the sidebar layout with a short 3D view. A large touch screen gets the touch controls with the layout of its width.
 - In a sheet at `half`, the 3D view is small on a phone: about a third of the screen. A sheet at `full` leaves only a strip of it.
 - On a phone, the drone card shows its readouts only with the sheet at `peek`. In a short view, for example a phone on its side with the sidebar layout, the card covers a part of the view, and its last readouts scroll.

@@ -7,7 +7,7 @@ import { dirname, join, normalize } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { COMPACT_SCREEN } from '../src/ui.js';
+import { COMPACT_SCREEN, PICTURE_SIZE } from '../src/ui.js';
 import { VERSION } from '../src/version.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -73,6 +73,14 @@ test('the script and the style sheet use the same width for the phone layout', (
   assert.ok(style.includes(`@media ${COMPACT_SCREEN} {`), `style.css has no @media ${COMPACT_SCREEN}`);
   // The phone layout is a sheet with three heights, and the script sets each of them.
   for (const height of ['half', 'full']) assert.ok(style.includes(`body[data-sheet="${height}"]`), height);
+});
+
+test('the script draws the storyboard pictures at the size that the style sheet gives them', () => {
+  const style = readFileSync(join(root, 'style.css'), 'utf8');
+  const rule = style.match(/\.formation-row \.picture \{([^}]*)\}/);
+  assert.ok(rule, 'style.css has the picture rule');
+  assert.match(rule[1], new RegExp(`\\swidth: ${PICTURE_SIZE}px;`));
+  assert.match(rule[1], new RegExp(`\\sheight: ${PICTURE_SIZE}px;`));
 });
 
 test('a folded group hides every part under its title, also a part that an ID rule shows', () => {
