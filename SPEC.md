@@ -52,6 +52,7 @@ Each marcher carries a lantern. The flight lights say what the lanterns do on th
 | Drone card | A small panel over the 3D view that shows the selected drone: what it does, where it is, its speed, its light, and its cells of the takeoff grid. |
 | Focus | A move of the camera that keeps its direction and brings the selected drone, or the selected formation, to the middle of the view. |
 | Message | A short line at the bottom of the 3D view that tells what a change did, or what an undo or a redo took back. A message about a change of the project has an Undo or a Redo button. |
+| Welcome card | The card that the page opens with on a first visit. It offers Showtime, the demos, and the editor. |
 | Color pattern | How the drones of a formation get their light colors: one solid color, a gradient, or the drawing colors of an SVG drawing. |
 | Gradient | A blend from the formation color to a second color across the formation: rising, across, or outward. |
 | Step | One transition and the hold after it. A show is a list of steps. |
@@ -802,6 +803,9 @@ A message at the bottom of the 3D view tells what a change did when the change i
 | Redo | Redo: Size of formation 2 |
 | Export | Exported the project to show.droneshow.json. |
 | Export for drones | Exported the show for drones to show.vviz. |
+| Drop a file that the page cannot open | The page cannot open notes.txt. Drop a project file (.json), an OBJ model (.obj), or an SVG drawing (.svg). |
+
+A failed drop of a file is an error message: it has a red edge and no button, and it hides after 7 seconds.
 
 A message about a change of the project has an Undo button. After an undo the button is Redo, and after a redo it is Undo again, so a second click goes back to where the user was.
 The message of an undo or a redo names the change also when the change is in a tab that is not open.
@@ -842,6 +846,36 @@ When the file does not load, a message under the header tells why, and the show 
 Each demo must pass every check. A test plans each demo and checks that the problem list is empty.
 Another test checks that the list in `src/demos.js` and the files in `demos/` match.
 To add a demo, export the show, put the file in `demos/`, and add its name, its line, and its file to `src/demos.js`.
+
+### Welcome card
+
+On a first visit, the page opens with the welcome card over the show. A visit is a first visit when the browser storage holds no saved show and no mark of the card.
+The card tells in one sentence what the page does, and it offers three ways in:
+
+| Choice | What it does |
+|---|---|
+| Watch the show | Starts Showtime with the show on the page. |
+| Or open a demo | Opens a demo, as the Demos list of the Project menu does. Each demo shows its line. |
+| Start editing | Closes the card. |
+
+Under the demos, a tip names the ? key and the drop of a file. On a touch screen, the tip names the help buttons instead.
+Each way out of the card sets the mark in the browser storage: a choice, Escape, and a drop of a file. So the card shows one time only. Without browser storage, it shows on each visit.
+The keyboard focus starts on Watch the show. While the card is open, it keeps the keys, as a dialog does.
+On a screen 500 px high or less and 540 px wide or more, for example a phone on its side, the card puts the demos beside the introduction, so that it fits the screen.
+
+### Drop a file
+
+A file dropped on the page opens like a file from an import button:
+
+| File | What it does |
+|---|---|
+| Project file (`.json`) | Opens as the show, as Import in the Project menu does. |
+| OBJ model (`.obj`) or SVG drawing (`.svg`) | Becomes the shape of the formation that the sidebar shows, as the import button beside the shape does. |
+
+While a file is over the page, an overlay covers the page and tells what each type of file does. A dialog that is open closes, the welcome card too, so that the dialog does not keep the file from the overlay.
+The page knows the type of a file from the extension of its name. A file of another type, or more than one file, does not open, and an error message tells why. The error of a failed import shows in an error message too, and in the same box as for the import buttons.
+A drop that opens a file is one undo step, and its message has an Undo button, as for an import.
+Showtime takes no file: the overlay does not show, and a drop does nothing.
 
 ### Selection
 
@@ -1262,7 +1296,7 @@ No `npm install` is necessary.
 | `camera.js` | A focus keeps the direction of the camera: on a formation it fits the targets in the frame, and on a drone it aims at the drone and comes close, but no closer than a camera that is close already. The frame of a show: the aim at the middle of the formations, the start direction, the start distance for a short show, and a larger distance for a tall show. The audience seat shot: every point in the view, the horizon in the lower quarter, the narrowest view for a small show, no horizon for a tall show and the middle for a show that does not fit, a turn toward a show to one side. Easing by time and not by frames. The camera eye at the seat, the axes, and the Audience view. The seat view of the storyboard pictures: an upright ring looks almost round and a flat ring looks flat, right is right and up is up, and a point behind the seat is not in the view. Each fixed view, in a wide and in a narrow view: every target in the frame, and the outermost one at its edge. The direction of the front, the side, and the top view, with the audience side at the bottom of the top view. A camera flight: its two ends, the short way around, the distance by equal factors, and an ease that starts and ends at rest. A pinch: fingers apart zoom in, together zoom out, a move together pans, two fingers at one point do not zoom. A pan: the scene follows the pointer, a sideways pan keeps the height, and the target stays above the ground. |
 | `scenery.js` | The crowd: its size, its area, the spacing of the people, the clear space at the seat, heights, phones, a denser front. The audience area: every person and the seat inside it, with 2 m of room inside the barrier, and its front edge toward the show. The stars: unit directions above 4°, a few bright ones. Both are the same each time. |
 | `demos.test.js` | Each demo has a name, a line, and a relative URL of a file in `demos/`. The list and the folder match. Each demo loads like an imported project file and passes every check. |
-| `page.test.js` | The View menu and the list of shortcuts give each view the key that the script uses. Each readout of the drone card has an explanation on its row. The message box is in a live region that stays on the page. The script draws the storyboard pictures at the size that the style sheet gives them. The module preload list equals the modules that the page imports. Every link that the page loads is relative and is a file. The link preview picture is on the site and has the size that its tags give. The version is the last milestone that is done. The script and the style sheet use the same width for the phone layout, and the style sheet has each height of the sheet. Each explanation in the sidebar is on its row, not on its control. Each readout of the Checks panel has an explanation. |
+| `page.test.js` | The drop overlay covers every other part of the page, and only the overlay takes the pointer. The View menu and the list of shortcuts give each view the key that the script uses. Each readout of the drone card has an explanation on its row. The message box is in a live region that stays on the page. The script draws the storyboard pictures at the size that the style sheet gives them. The module preload list equals the modules that the page imports. Every link that the page loads is relative and is a file. The link preview picture is on the site and has the size that its tags give. The version is the last milestone that is done. The script and the style sheet use the same width for the phone layout, and the style sheet has each height of the sheet. Each explanation in the sidebar is on its row, not on its control. Each readout of the Checks panel has an explanation. |
 | `export.js` | Each format starts with one of its own frame rates. The grid of a VVIZ file reaches the end of the show. The kept samples leave out a straight run, keep each corner, leave out a steady value, and keep noise within the tolerance. A VVIZ file read back by the rules of the format: each position within its tolerance with the VVIZ axes, each color within 1, ids from 0, and few light actions for a steady light. The export gives a ZIP file for Skybrush CSV and JSON text for VVIZ. The frame times at each frame rate, with the end of the show as the last frame. Each sample against the position and the light of the planner, the start and the end on the ground. Coordinates with centimeters and no minus sign at zero. The CSV file: the header and the form of each line, each coordinate as the text function writes it, and each time and color in digits, also for edge values. The CRC-32 check value, and the CRC of each length from 0 to 40 against a bitwise CRC. A ZIP file read back field by field: names in UTF-8, the CRC of each file, deflate, the date and the time. The export holds one file per drone and no other file. |
 | `autosave.js` | A saved project loads again, one save for many quick changes, the delay, no storage, saved text that is not valid, a failed save. Pairings go through storage unchanged, and a later planner that starts from them gives the same plan. Pairings that are broken are dropped or repaired. |
 | `state.js` | A duplicate: a copy of the formation right after it, with the others the same. The label of a shape: the name of a built-in shape, or the name of the imported file. A move: the formation at its new place, the others in their order. Export then import gives the same state. Import rejects bad files. Version 1 files load. A file with no spread setting gets the spread. A file with no vertical spacing has one spacing, and a file with no hover height flies straight from the grid. A file with no color pattern gets one solid color. Drawing colors need an SVG drawing. A file with no flight lights keeps the lights on. A file with only the name of the effect and a dark level beside it keeps both. Flight lights with some settings get the fallbacks of the others. Export then import keeps the flight lights. Import rejects a bad effect, a bad choice (also a pulse style), a bad color, and a number out of range. |
@@ -1419,6 +1453,7 @@ Claude checks each milestone before the next one starts. Each milestone is one o
 | 43 | Storyboard pictures and timeline readout | Each storyboard row shows a picture of its formation as the audience sees it, in its light colors, with the name in full and a line of details under it. A readout over the timeline tells the time and the block under the mouse, or at the playhead while a mouse, a finger, or a key moves it. The name of a flight and the problems of the Checks panel are no longer cut short. | Done |
 | 44 | Messages with Undo | A message at the bottom of the 3D view tells what a change did when it is hard to see or hard to take back: a removed formation, Fit, an import, a demo, New show, and the exports. The message has an Undo button. Each undo step has a name, so an undo or a redo tells what it changed, with a button that goes back. | Done |
 | 45 | Keyboard shortcuts and focus | The ? key and the Project menu open a list of the keyboard shortcuts. New keys: 0 to 4 for the views, F to focus on the selected drone or formation, Home and End, and Shift with an arrow key to move 1 s. A double-click on a drone focuses on it. The View menu shows the keys, and the timeline readout shows where a key or a button moved the playhead. | Done |
+| 46 | Welcome card and file drop | A first visit opens with a welcome card: Watch the show, the demos, or Start editing. A project file, an OBJ model, or an SVG drawing dropped on the page opens as an import does, and an overlay tells what each type of file does. A failed drop shows an error message with a red edge. | Done |
 
 ## Known limits
 
@@ -1439,6 +1474,7 @@ Claude checks each milestone before the next one starts. Each milestone is one o
 - Fit changes the size only. A large shape with a low center reaches the ground; the Lowest target check shows this.
 - The undo history does not survive a page reload. Only the project does.
 - A double-click on a drone is two clicks on it within 0.5 s. The page cannot read the double-click time of the system.
+- While a file is over the page, the browser does not give its name, so the overlay cannot tell if the page can open the file. A file of another type gets its error message at the drop.
 - The spacing of a formation that leans in its hold comes from up to 24 poses, not from every moment of the hold.
 - The assignment pairs drones by plain squared distance, not by spacing distance. With a vertical spacing, the bound `D ÷ √2` then does not hold, so more flights need a spread. The exact checks keep each flight safe.
 - The ellipsoid is a simple model of downwash. Real downwash is a cone below the drone that also depends on the wind.

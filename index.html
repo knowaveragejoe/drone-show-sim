@@ -378,6 +378,33 @@
     </form>
   </dialog>
 
+  <dialog id="welcome" aria-labelledby="welcome-title" aria-describedby="welcome-text">
+    <form method="dialog">
+      <h2 id="welcome-title">Welcome to the drone show simulator</h2>
+      <p id="welcome-text">Plan a light show for a fleet of drones, check that it is safe to fly, and watch it from the crowd. Everything runs in this browser.</p>
+      <button id="welcome-watch" type="button">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.2v9.6L13 8z"/></svg>
+        <strong>Watch the show</strong>
+        <span>The show on this page, full screen, from a seat in the crowd</span>
+      </button>
+      <p class="welcome-heading" id="welcome-demos-heading">Or open a demo</p>
+      <div id="welcome-demos" role="group" aria-labelledby="welcome-demos-heading"></div>
+      <p class="dialog-note welcome-tip"><span class="mouse-only">Press ? for the keyboard shortcuts. You can also drop a project file or a shape on the page.</span><span class="touch-only">A (?) beside a label tells what the setting does.</span></p>
+      <div class="dialog-buttons">
+        <button type="submit" value="edit">Start editing</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- While a file is over the page. -->
+  <div id="drop-zone" hidden>
+    <div class="drop-card">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10.5V2.5M4.8 5.7L8 2.5l3.2 3.2M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>
+      <p><strong>Drop the file to open it</strong></p>
+      <p id="drop-text"></p>
+    </div>
+  </div>
+
   <dialog id="shortcuts" aria-labelledby="shortcuts-title">
     <form method="dialog">
       <h2 id="shortcuts-title">Keyboard shortcuts</h2>

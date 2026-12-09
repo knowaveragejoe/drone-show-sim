@@ -923,6 +923,14 @@ body.ended #showtime-close {
   color: var(--accent);
 }
 
+#notice.error {
+  border-color: rgba(255, 107, 107, 0.5);
+}
+
+#notice.error #notice-text {
+  color: #ffd6d6;
+}
+
 /* The message takes the place of the hint while it shows. */
 #viewport:has(#notice:not([hidden])) #view-hint {
   visibility: hidden;
@@ -1518,6 +1526,176 @@ dialog .fields {
   border-color: transparent;
   background: var(--accent);
   color: #04121c;
+}
+
+/* The welcome card on the first visit. The show stays in sight behind it. */
+#welcome {
+  width: min(460px, calc(100vw - 32px));
+}
+
+#welcome::backdrop {
+  background: rgba(4, 5, 9, 0.4);
+}
+
+#welcome h2 {
+  font-size: 17px;
+}
+
+#welcome-watch {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1px 12px;
+  width: 100%;
+  height: auto;
+  padding: 11px 14px;
+  border-color: transparent;
+  background: var(--accent);
+  color: #04121c;
+  text-align: left;
+}
+
+#welcome-watch:hover:not(:disabled) {
+  border-color: transparent;
+  background: #85d6ff;
+}
+
+#welcome-watch svg {
+  grid-row: span 2;
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
+#welcome-watch strong {
+  font-size: 14px;
+}
+
+#welcome-watch span {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.welcome-heading {
+  margin: 16px 0 6px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+#welcome-demos {
+  display: grid;
+  gap: 6px;
+}
+
+#welcome-demos button.demo {
+  display: grid;
+  gap: 1px;
+  height: auto;
+  padding: 8px 12px;
+  text-align: left;
+}
+
+dialog p.welcome-tip {
+  margin: 14px 0 0;
+}
+
+/* A short, wide screen, such as a phone on its side: one column is taller than the screen, so
+   the card puts the demos beside the introduction. The tip and the button stay at the bottom. */
+@media (max-height: 500px) and (min-width: 540px) {
+  #welcome {
+    width: min(720px, calc(100vw - 32px));
+  }
+
+  #welcome form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      'title heading'
+      'text demos'
+      'watch demos'
+      'tip buttons';
+    align-items: start;
+    column-gap: 20px;
+  }
+
+  #welcome h2 {
+    grid-area: title;
+  }
+
+  #welcome-text {
+    grid-area: text;
+  }
+
+  #welcome-watch {
+    grid-area: watch;
+  }
+
+  #welcome .welcome-heading {
+    grid-area: heading;
+    align-self: end;
+    margin-top: 0;
+  }
+
+  #welcome-demos {
+    grid-area: demos;
+  }
+
+  #welcome .welcome-tip {
+    grid-area: tip;
+  }
+
+  #welcome .dialog-buttons {
+    grid-area: buttons;
+    align-self: end;
+  }
+}
+
+/* A file over the page: the overlay covers the page, and its parts take no pointer, so the
+   file leaves it only when it leaves the window. */
+#drop-zone {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(4, 5, 11, 0.72);
+}
+
+#drop-zone * {
+  pointer-events: none;
+}
+
+.drop-card {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  max-width: 420px;
+  padding: 28px 32px;
+  border: 2px dashed var(--accent-line);
+  border-radius: 14px;
+  background: var(--panel-raised);
+  text-align: center;
+}
+
+.drop-card svg {
+  width: 32px;
+  height: 32px;
+  color: var(--accent);
+}
+
+.drop-card p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.drop-card strong {
+  color: var(--text);
+  font-size: 15px;
 }
 
 /* The list of keyboard shortcuts: its groups side by side when the dialog is wide enough. */

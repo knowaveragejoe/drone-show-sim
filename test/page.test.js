@@ -139,3 +139,17 @@ test('the View menu and the list of shortcuts give each view the key that the sc
   const dialog = page.slice(page.indexOf('<dialog id="shortcuts"'), page.indexOf('</dialog>', page.indexOf('<dialog id="shortcuts"')));
   for (const key of VIEW_KEYS.keys()) assert.ok(dialog.includes(`<kbd>${key.toUpperCase()}</kbd>`), `the list of shortcuts has ${key}`);
 });
+
+test('the drop overlay covers the page, and only the overlay takes a file that is over it', () => {
+  const style = readFileSync(join(root, 'style.css'), 'utf8');
+  const zone = style.match(/#drop-zone \{([^}]*)\}/);
+  assert.ok(zone, 'style.css has the overlay rule');
+  assert.match(zone[1], /position:\s*fixed;/);
+  assert.match(zone[1], /inset:\s*0;/);
+  const layer = Number(zone[1].match(/z-index:\s*(\d+);/)?.[1]);
+  const layers = [...style.matchAll(/z-index:\s*(\d+);/g)].map((match) => Number(match[1]));
+  assert.equal(layer, Math.max(...layers), 'no other part of the page is over the overlay');
+  // The script hides the overlay when the file leaves it. A part of the overlay that took the
+  // pointer would make the file leave the overlay while the file is still over the page.
+  assert.match(style, /#drop-zone \* \{\s*pointer-events:\s*none;\s*\}/);
+});

@@ -147,6 +147,8 @@ const SWIPE_LENGTH = 24;
 // The browser storage key of the groups that the user folded. A fold is a convenience of one
 // viewer, so it is not part of the project.
 const FOLDS_KEY = 'drone-show-sim:folded';
+// The browser storage key that tells that the user has seen the welcome card.
+const WELCOME_KEY = 'drone-show-sim:welcomed';
 
 // The picture of a formation in the storyboard is this many CSS pixels wide and high. The
 // style sheet gives the canvas the same size; a test checks that the two match.
@@ -193,6 +195,8 @@ const NOTICE_LINGER_MS = 2000;
  */
 export function createUi(actions) {
   let droneCount = 0;
+  // The formation that the sidebar edits, for the overlay of a dropped file.
+  let editedFormation = 0;
   /** @type {LivePredicate} */
   const isLive = (key, value) =>
     !SLOW_FIELDS.includes(key) ||
@@ -259,7 +263,16 @@ export function createUi(actions) {
   wireFilePicker(byId('import-project'), byId('project-file'), projectError, (fileName, text) =>
     actions.importProject(text, fileName),
   );
-  buildDemoList(byId('demo-list'), projectError, actions.importProject);
+  /**
+   * Opens a demo show. A note on the 3D view says that it loads, and the error box of the
+   * Project menu tells when it does not.
+   * @param {import('./demos.js').Demo} demo
+   */
+  const openDemo = async (demo) => {
+    showMessage(projectError, await withNote(`Loading ${demo.name}…`, () => loadDemo(demo, actions.importProject)));
+  };
+  buildDemoList(byId('demo-list'), openDemo);
+  const welcome = wireWelcome(actions, openDemo);
 
   const storyboard = buildStoryboard(byId('formation-list'), actions.selectFormation, actions.moveFormationTo);
   const addFormation = /** @type {HTMLButtonElement} */ (byId('add-formation'));
@@ -293,7 +306,8 @@ export function createUi(actions) {
     if (shape.value !== 'file') actions.setShape(shape.value);
   });
 
-  wireFilePicker(byId('import-shape'), byId('shape-file'), byId('shape-error'), actions.importShape);
+  const shapeError = byId('shape-error');
+  wireFilePicker(byId('import-shape'), byId('shape-file'), shapeError, actions.importShape);
   const upAxisRow = byId('up-axis-row');
   const upAxis = /** @type {HTMLSelectElement} */ (byId('up-axis'));
   upAxis.addEventListener('change', () => actions.setUpAxis(upAxis.value === 'z' ? 'z' : 'y'));
@@ -342,6 +356,7 @@ export function createUi(actions) {
     button.addEventListener('click', () => actions.showView(/** @type {CameraView} */ (button.dataset.view)));
   }
   const showtime = wireShowtime(actions);
+  wireDrop(actions, { project: projectError, shape: shapeError }, notice.showError, () => editedFormation, showtime.isOn);
 
   const play = byId('play');
   const playLabel = byId('play-label');
@@ -476,6 +491,7 @@ export function createUi(actions) {
   function refresh(state, plan, view) {
     const { formations } = state;
     shownFormations = formations;
+    editedFormation = view.formation;
     const formation = formations[view.formation];
     const { minSpacing } = state.fleet;
     droneCount = state.fleet.count;
@@ -628,6 +644,7 @@ export function createUi(actions) {
     showShowtimeState: showtime.state,
     revealDrone: droneList.reveal,
     notify: notice.show,
+    showWelcome: welcome.show,
   };
 }
 
@@ -699,6 +716,7 @@ function wireNotice(actions) {
       return;
     }
     const wasHidden = box.hidden;
+    box.classList.remove('error');
     action = next;
     text.textContent = message;
     button.textContent = next === 'redo' ? 'Redo' : 'Undo';
@@ -717,7 +735,17 @@ function wireNotice(actions) {
     wait(next === null ? NOTICE_MS : NOTICE_ACTION_MS);
   }
 
-  return { show, hide };
+  /**
+   * Shows an error message, with no button. It stays as long as a message with a button.
+   * @param {string} message
+   */
+  function showError(message) {
+    show(message);
+    box.classList.add('error');
+    wait(NOTICE_ACTION_MS);
+  }
+
+  return { show, showError, hide };
 }
 
 /**
@@ -1779,41 +1807,170 @@ function wireFilePicker(button, input, errorBox, importText) {
     // Empty the picker, so the same file can be picked again.
     picker.value = '';
     if (!file) return;
-    let text;
-    try {
-      text = await file.text();
-    } catch (error) {
-      // Only a failed read is expected here. Any other error is a bug and must stay visible.
-      if (!(error instanceof DOMException)) throw error;
-      showMessage(errorBox, 'The browser could not read the file.');
-      return;
-    }
-    showMessage(errorBox, await withNote(PLANNING_NOTE, () => importText(file.name, text)));
+    showMessage(errorBox, await importFile(file, importText));
   });
+}
+
+/**
+ * Reads a file that the user picked or dropped, and imports its text. A note on the 3D view
+ * says that the page plans the show.
+ * @param {File} file
+ * @param {(fileName: string, text: string) => string | null} importText returns an error message, or null
+ * @returns {Promise<string | null>} an error message, or null
+ */
+async function importFile(file, importText) {
+  let text;
+  try {
+    text = await file.text();
+  } catch (error) {
+    // Only a failed read is expected here. Any other error is a bug and must stay visible.
+    if (!(error instanceof DOMException)) throw error;
+    return 'The browser could not read the file.';
+  }
+  return withNote(PLANNING_NOTE, () => importText(file.name, text));
 }
 
 /**
  * Fills the demo list of the Project menu. A demo opens like an imported project file, so
  * Undo brings the old show back.
  * @param {HTMLElement} list
- * @param {HTMLElement} errorBox shows the error message of a demo that does not load
- * @param {Actions['importProject']} importProject returns an error message, or null
+ * @param {(demo: import('./demos.js').Demo) => void} openDemo
  */
-function buildDemoList(list, errorBox, importProject) {
+function buildDemoList(list, openDemo) {
   for (const demo of DEMOS) {
-    const button = element('button', 'demo');
-    button.type = 'button';
+    const button = demoButton(demo);
     button.title = 'Open this demo show. Undo brings the old show back.';
-    const name = element('span', 'demo-name');
-    name.textContent = demo.name;
-    const summary = element('span', 'demo-summary');
-    summary.textContent = demo.summary;
-    button.append(name, summary);
-    button.addEventListener('click', async () => {
-      showMessage(errorBox, await withNote(`Loading ${demo.name}…`, () => loadDemo(demo, importProject)));
-    });
+    button.addEventListener('click', () => openDemo(demo));
     list.append(button);
   }
+}
+
+/**
+ * A button that names a demo, with a line about it under the name.
+ * @param {import('./demos.js').Demo} demo
+ * @returns {HTMLButtonElement}
+ */
+function demoButton(demo) {
+  const button = /** @type {HTMLButtonElement} */ (element('button', 'demo'));
+  button.type = 'button';
+  const name = element('span', 'demo-name');
+  name.textContent = demo.name;
+  const summary = element('span', 'demo-summary');
+  summary.textContent = demo.summary;
+  button.append(name, summary);
+  return button;
+}
+
+/**
+ * Connects the welcome card. It shows on the first visit only, and offers Showtime, the demos,
+ * and the editor. The browser storage remembers that the user has seen it.
+ * @param {Actions} actions
+ * @param {(demo: import('./demos.js').Demo) => void} openDemo
+ */
+function wireWelcome(actions, openDemo) {
+  const dialog = /** @type {HTMLDialogElement} */ (byId('welcome'));
+  for (const demo of DEMOS) {
+    const button = demoButton(demo);
+    button.addEventListener('click', () => {
+      dialog.close();
+      openDemo(demo);
+    });
+    byId('welcome-demos').append(button);
+  }
+  byId('welcome-watch').addEventListener('click', () => {
+    dialog.close();
+    actions.startShowtime();
+  });
+  // Each way out of the card counts: a button, Escape, and a file dropped on the page.
+  dialog.addEventListener('close', () => {
+    try {
+      localStorage.setItem(WELCOME_KEY, '1');
+    } catch {
+      // With no storage, the card shows again on the next visit.
+    }
+  });
+
+  /** Shows the card, unless the user has seen it before. */
+  function show() {
+    try {
+      if (localStorage.getItem(WELCOME_KEY) !== null) return;
+    } catch {
+      // No storage: the card shows.
+    }
+    dialog.showModal();
+  }
+
+  return { show };
+}
+
+/**
+ * Lets the user drop a file on the page. A project file opens as the show, and an OBJ model
+ * or an SVG drawing becomes the shape of the formation that the sidebar edits. An overlay
+ * covers the page while a file is over it, and it says what the file will do.
+ * @param {Actions} actions
+ * @param {{project: HTMLElement, shape: HTMLElement}} errorBoxes the boxes that show the errors
+ *   of the Import buttons; a drop uses them too
+ * @param {(message: string) => void} showError shows an error message over the 3D view
+ * @param {() => number} editedFormation index of the formation that the sidebar edits
+ * @param {() => boolean} isShowtime true in Showtime, where the page takes no file
+ */
+function wireDrop(actions, errorBoxes, showError, editedFormation, isShowtime) {
+  const zone = byId('drop-zone');
+  const text = byId('drop-text');
+  /** @param {DragEvent} event */
+  const hasFiles = (event) => event.dataTransfer?.types.includes('Files') ?? false;
+
+  document.addEventListener('dragenter', (event) => {
+    if (!hasFiles(event) || isShowtime() || !zone.hidden) return;
+    // A dialog over the page would keep the file from the overlay, so it closes.
+    for (const dialog of /** @type {NodeListOf<HTMLDialogElement>} */ (document.querySelectorAll('dialog[open]'))) {
+      dialog.close();
+    }
+    text.textContent =
+      `A project file (.json) opens as the show. An OBJ model (.obj) or an SVG drawing (.svg) ` +
+      `becomes the shape of formation ${editedFormation() + 1}.`;
+    zone.hidden = false;
+  });
+  // The overlay covers the page and its parts take no pointer, so the file leaves the overlay
+  // only when it leaves the window, or when the user stops the drag.
+  zone.addEventListener('dragleave', (event) => {
+    if (event.relatedTarget === null || !zone.contains(/** @type {Node} */ (event.relatedTarget))) zone.hidden = true;
+  });
+  // Without this, the browser opens a file that is dropped on the page in place of the page.
+  document.addEventListener('dragover', (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = zone.hidden ? 'none' : 'copy';
+  });
+  document.addEventListener('drop', async (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    const taken = !zone.hidden;
+    zone.hidden = true;
+    const files = event.dataTransfer?.files;
+    if (!taken || !files || files.length === 0) return;
+    // Each file has its own job, so the page does not guess which of several files to open.
+    if (files.length > 1) {
+      showError(`Drop only one file. You dropped ${files.length} files.`);
+      return;
+    }
+    const file = files[0];
+    /** @type {[HTMLElement, (fileName: string, text: string) => string | null] | null} */
+    const route = /\.json$/i.test(file.name)
+      ? [errorBoxes.project, (fileName, text) => actions.importProject(text, fileName)]
+      : /\.(obj|svg)$/i.test(file.name)
+        ? [errorBoxes.shape, actions.importShape]
+        : null;
+    if (!route) {
+      showError(`The page cannot open ${file.name}. Drop a project file (.json), an OBJ model (.obj), or an SVG drawing (.svg).`);
+      return;
+    }
+    const [box, importText] = route;
+    const error = await importFile(file, importText);
+    // The box keeps the error, and the message shows it where the file fell.
+    showMessage(box, error);
+    if (error !== null) showError(error);
+  });
 }
 
 /**

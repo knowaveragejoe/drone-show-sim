@@ -37,6 +37,7 @@ Open `http://localhost:8000/`. The browser must support WebGL2.
 | Click a problem in the Checks panel | Show it: the timeline moves to it, and its drones get amber rings |
 | Click empty space, Escape, or the × of the drone card | Clear the selection |
 | Click Undo in a message at the bottom of the 3D view | Undo the change that the message names |
+| Drop a file on the page | A project file (.json) opens as the show. An OBJ model or an SVG drawing becomes the shape of the selected formation. |
 | Space | Play or pause |
 | Left and right arrow keys | Jump to the previous or the next formation |
 | Shift with the left or the right arrow key | Go back or forward 1 second |
@@ -73,6 +74,8 @@ The sidebar has three tabs. A click on the title of a section folds it; the page
 The sidebar header has Undo and Redo buttons and a Project menu. Every change to the show can be undone; a slider drag counts as one step. A message at the bottom of the 3D view tells what an undo or a redo changed. It also tells what a change did when the change is hard to see, such as Remove or Fit, and its Undo button takes the change back. Escape hides the message.
 The show saves in your browser as you work, so a page reload brings it back. In the Project menu, New show starts again from the default show (Undo brings the old one back), and Import and Export load and save the show as a JSON file. Export for drones saves the show for real drones (see below).
 
+On your first visit, a welcome card offers three ways in: watch the show in Showtime, open a demo, or start editing. It shows one time only.
+
 The Project menu also opens two demo shows. First light is a short show of four shapes. The works shows most features at once: gradients, tilts, swings, two OBJ models, three SVG drawings, a light chase, the spread, and every flight light effect. Undo brings your own show back. The demo files are in the `demos` folder; to add one, export a show into that folder and list it in `src/demos.js`.
 
 The 3D view shows the show at night over a field, with stars, hills on the horizon, and a crowd where the audience stands. A faint barrier on the field marks the audience area. They give a sense of place and scale. Overlays on the 3D view show or hide the flight paths and the flight volume. The View menu flies the camera to the whole show, or to the selected formation from the front, the side, above, or a seat in the crowd. Focus on selection flies close to the selected drone, or to the selected formation, and keeps the direction that you look from. The menu shows the key of each view. A drag or a pinch stops the flight.
@@ -83,7 +86,7 @@ The drone card under it shows the selected drone as the show plays: what it does
 
 The timeline strip under the 3D view shows the whole show: one block per flight and one per hold. Drag the playhead to move through the show. Over the strip, a readout shows the time under the mouse, the flight or the formation there, its flight lights, and its problems. The buttons next to Play jump to the previous or the next formation, and the list at the right end sets the playback speed: 0.5×, 1×, 2×, or 4×.
 
-A shape is one of seven built-in shapes, an OBJ model, or an SVG drawing. The button next to the Shape list imports a file.
+A shape is one of seven built-in shapes, an OBJ model, or an SVG drawing. The button next to the Shape list imports a file. You can also drop the file on the page.
 
 - An OBJ model gets drones on its surface. The importer reads vertices and faces. It ignores materials and textures.
 - An SVG drawing gets drones on its outlines, and it stands upright facing the audience. The importer reads paths, rectangles, circles, ellipses, lines, polylines, polygons, and transforms. It does not read text, so convert text to paths first. The drones take the stroke or fill color of each outline, at full brightness. Set the color pattern to Solid to use one color instead.

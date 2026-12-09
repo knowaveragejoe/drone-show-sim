@@ -812,6 +812,8 @@ function start() {
   });
   ui.showHistory(false, false);
   showPlan();
+  // A saved show means that the user has been here before.
+  if (!saved) ui.showWelcome();
 }
 
 try {
