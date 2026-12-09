@@ -902,6 +902,7 @@ body.ended #showtime-close {
   border-radius: 10px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   font-size: 13px;
+  transition: opacity 0.15s ease-out;
 }
 
 #notice-text {
@@ -934,6 +935,14 @@ body.ended #showtime-close {
 /* The message takes the place of the hint while it shows. */
 #viewport:has(#notice:not([hidden])) #view-hint {
   visibility: hidden;
+}
+
+/* The timeline readout and the message both sit at the bottom of the 3D view. While the
+   readout shows, the message fades out, so the readout does not cover it. A message that has
+   the keyboard focus stays. */
+#stage:has(#track-readout:not([hidden])) #notice:not(:focus-within) {
+  opacity: 0;
+  pointer-events: none;
 }
 
 body.showtime #notice {

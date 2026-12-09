@@ -811,6 +811,7 @@ A message about a change of the project has an Undo button. After an undo the bu
 The message of an undo or a redo names the change also when the change is in a tab that is not open.
 One message shows at a time. A new message takes the place of the old one, with a small pulse. Each change of the project hides the message before it, so the button always acts on the change that the message names.
 A message hides after 4 seconds, or after 7 seconds when it has a button. It stays while the pointer or the keyboard focus is on it, and for 2 more seconds after they leave. Escape hides it, and so does Showtime.
+The timeline readout shows at the same place. While the readout shows, the message fades out, so that the readout does not cover it, and it comes back when the readout hides, if its time is not over. A message that has the keyboard focus stays.
 The message rises into place. When the user asks the system for less motion, it shows at once.
 A screen reader reads each message, because the message is in a live region that stays on the page.
 
