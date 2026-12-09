@@ -108,6 +108,15 @@
 
       <p id="view-busy" class="hud" role="status" hidden></p>
 
+      <!-- A message about the last change, with a button that undoes it. The region stays on
+           the page while the message hides, so a screen reader reads each new message. -->
+      <div id="notice-region" role="status">
+        <div id="notice" class="hud" hidden>
+          <p id="notice-text"></p>
+          <button id="notice-button" type="button" class="ghost">Undo</button>
+        </div>
+      </div>
+
       <div id="showtime-hud">
         <p id="showtime-hint"><strong class="paused-label">Paused · </strong><span id="showtime-speed"></span><span class="mouse-only">Space to pause or play · Esc to leave</span><span class="touch-only">Tap to pause or play</span></p>
         <button id="showtime-close" type="button" class="icon" title="Back to the editor (Esc)" aria-label="Back to the editor">

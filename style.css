@@ -885,6 +885,53 @@ body.ended #showtime-close {
   pointer-events: none;
 }
 
+/* A message about the last change, at the bottom of the 3D view. The auto margins put it in
+   the middle. */
+#notice {
+  right: 12px;
+  bottom: 16px;
+  left: 12px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 6px 14px;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  font-size: 13px;
+}
+
+#notice-text {
+  margin: 0;
+  padding: 3px 0;
+  line-height: 1.35;
+}
+
+#notice-button {
+  flex: none;
+  height: 28px;
+  margin: -2px -8px -2px 0;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+#notice-button:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* The message takes the place of the hint while it shows. */
+#viewport:has(#notice:not([hidden])) #view-hint {
+  visibility: hidden;
+}
+
+body.showtime #notice {
+  display: none;
+}
+
 #fatal {
   position: absolute;
   inset: 60px 16px auto 16px;
@@ -2012,6 +2059,11 @@ button.preview[aria-pressed="true"] {
     left: 8px;
     width: auto;
     padding: 6px 10px 8px;
+  }
+
+  /* The message sits above the drone card. The script sets the height of the card. */
+  #notice {
+    bottom: calc(16px + var(--drone-card-height, 0px));
   }
 
   #drone-card-activity {

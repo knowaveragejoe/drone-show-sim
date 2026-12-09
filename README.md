@@ -35,6 +35,7 @@ Open `http://localhost:8000/`. The browser must support WebGL2.
 | Drag the grip (six dots) of a storyboard row | Move that formation to a new place |
 | Click a problem in the Checks panel | Show it: the timeline moves to it, and its drones get amber rings |
 | Click empty space, Escape, or the × of the drone card | Clear the selection |
+| Click Undo in a message at the bottom of the 3D view | Undo the change that the message names |
 | Space | Play or pause |
 | Left and right arrow keys | Jump to the previous or the next formation |
 | Ctrl+Z, or ⌘Z on a Mac | Undo |
@@ -62,7 +63,7 @@ The sidebar has three tabs. A click on the title of a section folds it; the page
 | Fleet | Sets the drone count, the takeoff grid, the hover height and row delay of the takeoff, the speed and acceleration limits, the minimum spacing, the vertical spacing, and the flight volume: the cube that the drones must stay inside. The vertical spacing is the room that a drone needs straight above another: a drone pushes air down, so the drone under it needs more room than a drone beside it. "Spread out to pass safely" lets the fleet open out before a crossing that would bring drones too close (on by default). |
 | Drones | Lists each drone with its position and speed at the current time. |
 
-The sidebar header has Undo and Redo buttons and a Project menu. Every change to the show can be undone; a slider drag counts as one step.
+The sidebar header has Undo and Redo buttons and a Project menu. Every change to the show can be undone; a slider drag counts as one step. A message at the bottom of the 3D view tells what an undo or a redo changed. It also tells what a change did when the change is hard to see, such as Remove or Fit, and its Undo button takes the change back. Escape hides the message.
 The show saves in your browser as you work, so a page reload brings it back. In the Project menu, New show starts again from the default show (Undo brings the old one back), and Import and Export load and save the show as a JSON file. Export for drones saves the show for real drones (see below).
 
 The Project menu also opens two demo shows. First light is a short show of four shapes. The works shows most features at once: gradients, tilts, swings, two OBJ models, three SVG drawings, a light chase, the spread, and every flight light effect. Undo brings your own show back. The demo files are in the `demos` folder; to add one, export a show into that folder and list it in `src/demos.js`.

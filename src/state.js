@@ -528,6 +528,16 @@ export function defaultState() {
 }
 
 /**
+ * Name of the shape of a formation, for the storyboard and the messages: the label of a
+ * built-in shape, or the file name of an imported shape.
+ * @param {Formation} formation
+ * @returns {string}
+ */
+export function shapeLabel({ source }) {
+  return source.type === 'builtin' ? BUILTIN_SHAPES[source.shape].label : source.fileName;
+}
+
+/**
  * Makes the formation that the Add button puts after one formation of the storyboard.
  * The new formation keeps the size and place of that formation, so the next transition is short.
  * It gets the next built-in shape and the next color, so the two are easy to tell apart.

@@ -115,3 +115,14 @@ test('each readout of the Checks panel has an explanation on its row', () => {
   assert.equal(rows.length, 5);
   for (const [, attributes, term] of rows) assert.match(attributes, /\stitle="[^"]+"/, `${term} has no explanation`);
 });
+
+test('the message box is in a live region that stays on the page', () => {
+  const start = page.indexOf('<div id="notice-region"');
+  assert.ok(start >= 0, 'the page has the region');
+  const region = page.slice(start, page.indexOf('>', start) + 1);
+  assert.match(region, /\srole="status"/);
+  // A screen reader reads a change in a region that is on the page, not in a region that shows.
+  assert.doesNotMatch(region, /\shidden\b/);
+  const box = page.indexOf('<div id="notice"');
+  assert.ok(box > start && box < page.indexOf('</div>', start), 'the message box is in the region');
+});

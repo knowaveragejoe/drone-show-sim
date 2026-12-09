@@ -20,6 +20,7 @@ import {
   parseProject,
   reorderedFormations,
   serializeProject,
+  shapeLabel,
 } from '../src/state.js';
 
 /** A project file made from the default state, with changes applied to the parsed JSON. */
@@ -385,4 +386,13 @@ test('a move puts one formation at its new place, and the others keep their orde
   assert.equal(order(reorderedFormations(formations, 1, 2)), 'acbd');
   assert.equal(order(reorderedFormations(formations, 2, 2)), 'abcd');
   assert.equal(order(formations), 'abcd');
+});
+
+test('the label of a shape is the name of a built-in shape, or the name of the imported file', () => {
+  const [formation] = defaultState().formations;
+  assert.equal(shapeLabel({ ...formation, source: { type: 'builtin', shape: 'heart' } }), BUILTIN_SHAPES.heart.label);
+  const svg = { type: 'svg', fileName: 'logo.svg', text: '<svg/>' };
+  assert.equal(shapeLabel({ ...formation, source: svg }), 'logo.svg');
+  const obj = { type: 'obj', fileName: 'tree.obj', upAxis: 'y', text: '' };
+  assert.equal(shapeLabel({ ...formation, source: obj }), 'tree.obj');
 });

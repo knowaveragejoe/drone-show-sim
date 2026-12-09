@@ -31,6 +31,7 @@ import {
   FLIGHT_LIGHT_FIELDS,
   VOLUME_FIELDS,
   clampToField,
+  shapeLabel,
 } from './state.js';
 
 /**
@@ -75,7 +76,9 @@ import {
  * @property {() => void} newShow replaces the project with the default show
  * @property {() => void} undo
  * @property {() => void} redo
- * @property {(text: string) => string | null} importProject returns an error message, or null
+ * @property {(text: string, name: string) => string | null} importProject opens a project file;
+ *   the name tells the messages what opened: a file name, or a demo. Returns an error message,
+ *   or null
  * @property {(show: boolean) => void} setShowPaths
  * @property {(show: boolean) => void} setShowVolume
  * @property {(view: CameraView) => void} showView flies the camera to a view of the show or of the formation
@@ -154,6 +157,18 @@ const KEY_READOUT_MS = 1500;
 // The timeline readout keeps this much room from the ends of the transport bar, CSS pixels.
 const READOUT_EDGE = 8;
 
+// A message shows this long, milliseconds. A message with an Undo or a Redo button stays
+// longer, so that the user has time to read it and to click the button.
+const NOTICE_MS = 4000;
+const NOTICE_ACTION_MS = 7000;
+// After the pointer or the keyboard focus leaves the message, it stays this long, milliseconds.
+const NOTICE_LINGER_MS = 2000;
+
+/**
+ * The button of a message: Undo, Redo, or no button.
+ * @typedef {'undo' | 'redo' | null} NoticeAction
+ */
+
 /**
  * @param {Actions} actions
  */
@@ -197,6 +212,7 @@ export function createUi(actions) {
   redo.title = `Redo (${mac ? '⇧⌘Z' : 'Ctrl+Shift+Z'})`;
   undo.addEventListener('click', actions.undo);
   redo.addEventListener('click', actions.redo);
+  const notice = wireNotice(actions);
 
   const projectMenu = /** @type {HTMLDetailsElement} */ (byId('project-menu'));
   const viewMenu = /** @type {HTMLDetailsElement} */ (byId('view-menu'));
@@ -216,11 +232,12 @@ export function createUi(actions) {
   byId('new-show').addEventListener('click', actions.newShow);
   byId('export-project').addEventListener('click', () => {
     download(PROJECT_FILE_NAME, actions.projectText());
+    notice.show(`Exported the project to ${PROJECT_FILE_NAME}.`);
   });
   const projectError = byId('project-error');
-  wireDroneExport(actions, projectError);
+  wireDroneExport(actions, projectError, notice.show);
   wireFilePicker(byId('import-project'), byId('project-file'), projectError, (fileName, text) =>
-    actions.importProject(text),
+    actions.importProject(text, fileName),
   );
   buildDemoList(byId('demo-list'), projectError, actions.importProject);
 
@@ -321,6 +338,13 @@ export function createUi(actions) {
     showtime.showSpeed(Number(speed.value));
   });
   const droneCard = buildDroneCard(() => actions.select(-1));
+  // On a phone the drone card is a strip at the bottom of the view, and the message sits
+  // above it. The style sheet reads the height of the card; a hidden card has none.
+  const viewport = byId('viewport');
+  new ResizeObserver(([entry]) => {
+    const height = Math.round(entry.borderBoxSize[0]?.blockSize ?? 0);
+    viewport.style.setProperty('--drone-card-height', `${height}px`);
+  }).observe(byId('drone-card'));
   /** The formations of the project, for the names in the drone card. @type {import('./state.js').Formation[]} */
   let shownFormations = [];
   wireFolds();
@@ -356,6 +380,7 @@ export function createUi(actions) {
     }
     if (event.code === 'Escape') {
       closeMenus();
+      notice.hide();
       actions.select(-1);
     }
 
@@ -541,7 +566,10 @@ export function createUi(actions) {
    * @param {boolean} on
    */
   function showShowtime(on) {
-    if (on) closeMenus();
+    if (on) {
+      closeMenus();
+      notice.hide();
+    }
     showtime.show(on);
   }
 
@@ -552,7 +580,97 @@ export function createUi(actions) {
     showShowtime,
     showShowtimeState: showtime.state,
     revealDrone: droneList.reveal,
+    notify: notice.show,
   };
+}
+
+/**
+ * Connects the message at the bottom of the 3D view. It shows one message at a time. It hides
+ * after a time, but not while the pointer or the keyboard focus is on it. A message about a
+ * change of the project has a button that undoes the change, or redoes it.
+ * @param {Actions} actions
+ */
+function wireNotice(actions) {
+  const box = byId('notice');
+  const text = byId('notice-text');
+  const button = /** @type {HTMLButtonElement} */ (byId('notice-button'));
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  /** @type {NoticeAction} */
+  let action = null;
+  let timer = 0;
+  let pointerOn = false;
+  let keyboardOn = false;
+
+  button.addEventListener('click', () => {
+    if (action === 'undo') actions.undo();
+    else if (action === 'redo') actions.redo();
+  });
+  box.addEventListener('pointerenter', () => {
+    pointerOn = true;
+    clearTimeout(timer);
+  });
+  box.addEventListener('pointerleave', () => {
+    pointerOn = false;
+    wait(NOTICE_LINGER_MS);
+  });
+  box.addEventListener('focusin', () => {
+    // A click also gives the button the focus. Only the focus of the keyboard keeps the box.
+    keyboardOn = button.matches(':focus-visible');
+    if (keyboardOn) clearTimeout(timer);
+  });
+  box.addEventListener('focusout', () => {
+    if (!keyboardOn) return;
+    keyboardOn = false;
+    wait(NOTICE_LINGER_MS);
+  });
+
+  /**
+   * Hides the box after a time, unless the pointer or the keyboard focus is on it.
+   * @param {number} ms
+   */
+  function wait(ms) {
+    clearTimeout(timer);
+    if (!box.hidden && !pointerOn && !keyboardOn) timer = setTimeout(hide, ms);
+  }
+
+  function hide() {
+    clearTimeout(timer);
+    // A box that hides gets no pointerleave or focusout event.
+    pointerOn = false;
+    keyboardOn = false;
+    box.hidden = true;
+  }
+
+  /**
+   * Shows a message in place of the message before it.
+   * @param {string | null} message null hides the box
+   * @param {NoticeAction} [next] the button of the message
+   */
+  function show(message, next = null) {
+    if (message === null) {
+      hide();
+      return;
+    }
+    const wasHidden = box.hidden;
+    action = next;
+    text.textContent = message;
+    button.textContent = next === 'redo' ? 'Redo' : 'Undo';
+    button.hidden = next === null;
+    box.hidden = false;
+    if (!reducedMotion.matches) {
+      // A new box rises into place. A box that shows already gives a small pulse, so that the
+      // user sees a new message also when its text is the same as before.
+      box.animate(
+        wasHidden
+          ? [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }]
+          : [{ transform: 'scale(0.96)' }, { transform: 'none' }],
+        { duration: wasHidden ? 180 : 140, easing: 'ease-out' },
+      );
+    }
+    wait(next === null ? NOTICE_MS : NOTICE_ACTION_MS);
+  }
+
+  return { show, hide };
 }
 
 /**
@@ -897,14 +1015,6 @@ function wireToggle(button, onChange) {
  */
 function isGradient({ colorPattern }) {
   return colorPattern === 'rising' || colorPattern === 'across' || colorPattern === 'outward';
-}
-
-/**
- * Name of the shape of a formation, for the storyboard.
- * @param {import('./state.js').Formation} formation
- */
-function shapeLabel({ source }) {
-  return source.type === 'builtin' ? BUILTIN_SHAPES[source.shape].label : source.fileName;
 }
 
 /**
@@ -1611,7 +1721,7 @@ function wireFilePicker(button, input, errorBox, importText) {
  * Undo brings the old show back.
  * @param {HTMLElement} list
  * @param {HTMLElement} errorBox shows the error message of a demo that does not load
- * @param {(text: string) => string | null} importProject returns an error message, or null
+ * @param {Actions['importProject']} importProject returns an error message, or null
  */
 function buildDemoList(list, errorBox, importProject) {
   for (const demo of DEMOS) {
@@ -1633,7 +1743,7 @@ function buildDemoList(list, errorBox, importProject) {
 /**
  * Fetches the project file of a demo and opens it.
  * @param {import('./demos.js').Demo} demo
- * @param {(text: string) => string | null} importProject returns an error message, or null
+ * @param {Actions['importProject']} importProject returns an error message, or null
  * @returns {Promise<string | null>} an error message, or null
  */
 async function loadDemo(demo, importProject) {
@@ -1649,7 +1759,7 @@ async function loadDemo(demo, importProject) {
     if (!(error instanceof TypeError)) throw error;
     return `The demo "${demo.name}" did not load. Check the network connection.`;
   }
-  return importProject(text);
+  return importProject(text, `the demo "${demo.name}"`);
 }
 
 /**
@@ -1707,8 +1817,9 @@ const DOWNLOAD_URL_LIFETIME = 60_000;
  * file.
  * @param {Actions} actions
  * @param {HTMLElement} errorBox shows a failed export
+ * @param {(message: string) => void} notify shows a message about the finished export
  */
-function wireDroneExport(actions, errorBox) {
+function wireDroneExport(actions, errorBox, notify) {
   const dialog = /** @type {HTMLDialogElement} */ (byId('drone-export'));
   const formatList = /** @type {HTMLSelectElement} */ (byId('export-format'));
   const rate = /** @type {HTMLSelectElement} */ (byId('export-rate'));
@@ -1768,6 +1879,7 @@ function wireDroneExport(actions, errorBox) {
       const data = await withNote('Exporting the show for drones…', () => actions.exportForDrones(format(), Number(rate.value)));
       download(fileName, data, type);
       showMessage(errorBox, null);
+      notify(`Exported the show for drones to ${fileName}.`);
     } catch (error) {
       showMessage(errorBox, `The export failed. ${error instanceof Error ? error.message : String(error)}`);
     }
