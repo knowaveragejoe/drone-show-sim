@@ -2381,7 +2381,7 @@ function bladeState(text = BLADE_DRAWING) {
     size: 100,
     centerHeight: 60,
     holdSeconds: 30,
-    partSpeed: 100,
+    animationSpeed: 100,
   });
   return state;
 }
@@ -2468,12 +2468,12 @@ test('the checks of the hold see the moving parts', () => {
   near(motion.descentSpeed, peak, peak * 1e-2);
   assert.ok(motion.acceleration > (peak * peak) / reach);
   assert.equal(step.peakSpeed >= peak * 0.999, true);
-  // Twice the part speed: 2.5 turns in 25 seconds, so 3.
-  const fast = createPlanner()({ ...state, formations: [{ ...state.formations[0], partSpeed: 200 }] });
+  // Twice the animation speed: 2.5 turns in 25 seconds, so 3.
+  const fast = createPlanner()({ ...state, formations: [{ ...state.formations[0], animationSpeed: 200 }] });
   assert.deepEqual(fast.steps[0].parts.clock.cycles, [3]);
   assert.ok(fast.formations[0].motion.speed > 1.5 * motion.speed);
-  // No part speed: the drawing stands still.
-  const still = createPlanner()({ ...state, formations: [{ ...state.formations[0], partSpeed: 0 }] });
+  // An animation speed of 0: the drawing stands still.
+  const still = createPlanner()({ ...state, formations: [{ ...state.formations[0], animationSpeed: 0 }] });
   assert.equal(still.steps[0].parts, null);
   assert.equal(still.formations[0].motion.speed, 0);
   assert.equal(still.formations[0].parts, 1);
@@ -2485,14 +2485,14 @@ test('the spacing check finds the moment when a moving part comes close', () => 
   const state = bladeState();
   const planner = createPlanner();
   const plan = planner(state);
-  const still = planner({ ...state, formations: [{ ...state.formations[0], partSpeed: 0 }] });
+  const still = planner({ ...state, formations: [{ ...state.formations[0], animationSpeed: 0 }] });
   const spacing = plan.formations[0].spacing;
   assert.ok(spacing <= still.formations[0].spacing && spacing > 0.99 * still.formations[0].spacing, `${spacing}`);
 
   // With a larger vertical spacing, the drones of the blade come closer as it stands up.
   const tall = { ...state, fleet: { ...state.fleet, minVerticalSpacing: 2 * state.fleet.minSpacing } };
   const standing = planner(tall).formations[0].spacing;
-  const lying = planner({ ...tall, formations: [{ ...state.formations[0], partSpeed: 0 }] }).formations[0].spacing;
+  const lying = planner({ ...tall, formations: [{ ...state.formations[0], animationSpeed: 0 }] }).formations[0].spacing;
   assert.ok(standing < 0.6 * lying, `${standing} and ${lying}`);
 
   // A blade that sweeps across the bar comes very close to its drones.
@@ -2516,9 +2516,9 @@ test('a turn makes room for the moving parts, and the volume check follows the p
   state.formations[0].turnRate = 2;
   const planner = createPlanner();
   const turning = planner(state).steps[0].motion.turn;
-  const swaying = planner({ ...state, formations: [{ ...state.formations[0], partSpeed: 0, swayAngle: 5 }] }).steps[0]
+  const swaying = planner({ ...state, formations: [{ ...state.formations[0], animationSpeed: 0, swayAngle: 5 }] }).steps[0]
     .motion.turn;
-  const alone = planner({ ...state, formations: [{ ...state.formations[0], partSpeed: 0 }] }).steps[0].motion.turn;
+  const alone = planner({ ...state, formations: [{ ...state.formations[0], animationSpeed: 0 }] }).steps[0].motion.turn;
   assert.deepEqual(turning, swaying);
   assert.ok(turning.timing.rampTime > 1.5 * alone.timing.rampTime);
 
@@ -2535,6 +2535,96 @@ test('a turn makes room for the moving parts, and the volume check follows the p
   const focus = problemFocus(plan, problem, high.fleet);
   assert.ok(focus.drones.length > 0);
   assert.ok(focus.drones.every((drone) => plan.steps[0].parts.partOf[drone] >= 0));
-  const still = planner({ ...high, formations: [{ ...high.formations[0], partSpeed: 0 }] });
+  const still = planner({ ...high, formations: [{ ...high.formations[0], animationSpeed: 0 }] });
   assert.equal(still.formations[0].outsideVolume, 0);
+});
+
+// Animated lights.
+
+/** Three lines: one white, one that goes from red to blue in 4 s, one that dims to a quarter in 2 s. */
+const LIGHTS_DRAWING =
+  '<svg xmlns="http://www.w3.org/2000/svg">' +
+  '<line x1="0" y1="0" x2="200" y2="0" stroke="white"/>' +
+  '<line x1="0" y1="60" x2="200" y2="60" stroke="red"><animate attributeName="stroke" values="red; blue" dur="4s"/></line>' +
+  '<line x1="0" y1="120" x2="200" y2="120" stroke="white"><animate attributeName="opacity" values="1; 0.25" dur="2s"/></line>' +
+  '</svg>';
+
+function lightsState() {
+  const state = singleState();
+  Object.assign(state.formations[0], {
+    source: { type: 'svg', fileName: 'lights.svg', text: LIGHTS_DRAWING },
+    size: 100,
+    holdSeconds: 30,
+    colorPattern: 'drawing',
+    animationSpeed: 100,
+    chase: 'off',
+  });
+  return state;
+}
+
+test('the animated lights of a drawing change the colors and the brightness of their drones in the hold', () => {
+  const state = lightsState();
+  const planner = createPlanner();
+  const plan = planner(state);
+  const step = plan.steps[0];
+  assert.equal(plan.formations[0].lights, 2);
+  assert.equal(plan.formations[0].parts, 0);
+  const lights = step.drawingLights;
+  assert.ok(lights);
+  // Lights only: one rate, and whole cycles: 7.5 color cycles round to 8, and 15 dim cycles.
+  assert.equal(lights.clock.timing.rampTime, 0);
+  assert.deepEqual(lights.clock.lightCycles, [8, 15]);
+  const groups = [-1, 0, 1].map((light) => [...lights.lightOf.keys()].filter((drone) => lights.lightOf[drone] === light));
+  for (const group of groups) assert.ok(group.length > 0.2 * plan.count, `${group.length} drones`);
+
+  const holdStart = step.start + step.duration;
+  const colors = new Float32Array(plan.count * 3);
+  const brightness = new Float32Array(plan.count);
+  const look = (held) => {
+    const positions = new Float32Array(plan.count * 3);
+    positionsAt(plan, holdStart + held, positions);
+    lightsAt(plan, holdStart + held, positions, colors, brightness);
+  };
+  const colorOf = (drone) => Array.from(colors.subarray(drone * 3, drone * 3 + 3));
+  const [still, changing, dimming] = groups.map((group) => group[0]);
+
+  // At the start of the hold, the drones have the colors of the drawing at rest.
+  look(0);
+  assert.deepEqual(colorOf(still), [1, 1, 1]);
+  assert.deepEqual(colorOf(changing), [1, 0, 0]);
+  assert.deepEqual([brightness[still], brightness[changing], brightness[dimming]], [1, 1, 1]);
+
+  // 2.5 s in, the light has come in. The color is 0.667 of a cycle from red to blue: its
+  // strongest channel is 0.667, so the hue is at full strength at 0.667 brightness.
+  look(2.5);
+  const share = (8 * 2.5) / 30;
+  near(brightness[changing], share, 1e-5);
+  const [red, green, blue] = colorOf(changing);
+  near(red, (1 - share) / share, 1e-5);
+  near(green, 0, 1e-6);
+  near(blue, 1, 1e-6);
+  // The dimming line is a quarter of the way into its fourth cycle: 1 − 0.75 × 0.25.
+  near(brightness[dimming], 1 - 0.75 * ((15 * 2.5) / 30 - 1), 1e-5);
+  assert.deepEqual(colorOf(dimming), [1, 1, 1]);
+  assert.deepEqual([colorOf(still), brightness[still]], [[1, 1, 1], 1]);
+
+  // The light comes in over the first second, and goes out over the last second.
+  look(0.5);
+  const early = (8 * 0.5) / 30;
+  // Early in the cycle, red is the strongest channel: the light is at 1 − early.
+  near(brightness[changing], 1 - 0.5 * early, 1e-5);
+  near(colorOf(changing)[0], 1, 1e-6);
+  near(colorOf(changing)[2], 0.5 * (early / (1 - early)), 1e-5);
+  look(29.75);
+  const late = (8 * 29.75) / 30 - 7;
+  near(brightness[changing], 1 - 0.25 * (1 - late), 1e-5);
+
+  // The lights follow the drawing colors only, and they stop at an animation speed of 0.
+  const solid = planner({ ...state, formations: [{ ...state.formations[0], colorPattern: 'solid' }] });
+  assert.equal(solid.steps[0].drawingLights, null);
+  assert.equal(solid.formations[0].lights, 2);
+  const stopped = planner({ ...state, formations: [{ ...state.formations[0], animationSpeed: 0 }] });
+  assert.equal(stopped.steps[0].drawingLights, null);
+  // Lights do not change the checks.
+  assert.deepEqual(solid.formations[0], { ...plan.formations[0] });
 });

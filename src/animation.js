@@ -1,28 +1,36 @@
-// Moving parts: the parts of an SVG drawing that its animations move, in the hold of a formation.
+// The animations of an SVG drawing in the hold of a formation: its moving parts and its
+// animated lights.
 //
 // The SVG reader (`svg.js`) makes each animation a loop. In the hold, each animation runs a
-// whole number of its cycles, as near to its speed in the drawing (times the part speed) as
-// the hold allows, and at least one. All parts start and stop together: one clock, with the
-// trapezoid profile of a turn, speeds up from rest and slows down to rest at the end of the
-// hold. The parts then end the hold where they started it, so the flights to and from the
-// formation do not change.
+// whole number of its cycles, as near to its speed in the drawing (times the animation speed)
+// as the hold allows, and at least one. All animations of a formation run on one clock, so
+// the drawing keeps its timing. When parts move, the clock has the trapezoid profile of a
+// turn: it speeds up from rest and slows down to rest at the end of the hold. The parts then
+// end the hold where they started it, so the flights to and from the formation do not change.
+// When only lights change, the clock keeps one rate.
 //
-// Between its keys, an animation follows a smooth curve. Each number of the transform
-// follows a monotone cubic curve through the keys (as in PCHIP): it never goes past a key
-// value, and its rate of change has no jumps. At a key where a number turns back, it comes to
-// rest. A drone of a part then has no jump in its velocity.
+// Between its keys, a transform follows a smooth curve. Each number of the transform follows
+// a monotone cubic curve through the keys (as in PCHIP): it never goes past a key value, and
+// its rate of change has no jumps. At a key where a number turns back, it comes to rest. A
+// drone of a part then has no jump in its velocity.
+//
+// A light goes from key to key in a straight line, or keeps each value until the next key, as
+// in a browser. The brightest key of each animation is full brightness.
 
 import { progressAt, timeOfProgress } from './motion.js';
 import { transformMatrix } from './svg.js';
 
 /**
- * When the parts move in the hold.
- * @typedef {object} PartClock
+ * When the animations run in the hold.
+ * @typedef {object} AnimationClock
  * @property {import('./motion.js').Timing} timing the progress of the clock, from 0 at the start
  *   of the hold to 1 at its end
- * @property {number[]} cycles the whole number of cycles of each animation in the hold, at least 1
+ * @property {number[]} cycles the whole number of cycles of each animation of a part in the
+ *   hold, at least 1
+ * @property {number[]} lightCycles the whole number of cycles of each animation of a light in
+ *   the hold, at least 1
  * @property {number} repeat how many times the parts go through the same places in the hold:
- *   the greatest common divisor of the cycles
+ *   the greatest common divisor of their cycles
  */
 
 /**
@@ -30,32 +38,46 @@ import { transformMatrix } from './svg.js';
  * @typedef {object} HoldParts
  * @property {import('./svg.js').TransformAnimation[]} animations
  * @property {import('./svg.js').DrawingPart[]} parts transform of each part, from its frame to unit space
- * @property {PartClock} clock
+ * @property {AnimationClock} clock
  * @property {Int32Array} partOf the part of each point; -1 for a point that does not move
  * @property {Float64Array} local x and y of each point in the frame of its part
  * @property {number} size size of the formation, meters
  */
 
 /**
- * Plans the clock of the moving parts in a hold. The clock speeds up over half of the longest
- * cycle, at most half of the hold, and slows down over the same time at the end.
- * @param {import('./svg.js').TransformAnimation[]} animations
- * @param {number} hold length of the hold, seconds
- * @param {number} speed part speed: 1 is the speed of the drawing
- * @returns {PartClock | null} null when the parts do not move
+ * The animated lights of a formation in its hold, for its points or for its drones.
+ * @typedef {object} HoldLights
+ * @property {import('./svg.js').LightAnimation[]} animations
+ * @property {import('./svg.js').DrawingLight[]} lights
+ * @property {AnimationClock} clock
+ * @property {Int32Array} lightOf the light of each point; -1 for a point whose light does not change
  */
-export function planPartClock(animations, hold, speed) {
-  if (animations.length === 0 || !(hold > 0) || !(speed > 0)) return null;
+
+/**
+ * Plans the clock of the animations of a drawing in a hold. With moving parts, the clock
+ * speeds up over half of the longest cycle of a part, at most half of the hold, and slows
+ * down over the same time at the end. With lights only, it keeps one rate.
+ * @param {import('./svg.js').TransformAnimation[]} parts the animations of the parts
+ * @param {import('./svg.js').LightAnimation[]} lights the animations of the lights
+ * @param {number} hold length of the hold, seconds
+ * @param {number} speed animation speed: 1 is the speed of the drawing
+ * @returns {AnimationClock | null} null when nothing changes
+ */
+export function planClock(parts, lights, hold, speed) {
+  if (parts.length + lights.length === 0 || !(hold > 0) || !(speed > 0)) return null;
   // Time of one cycle of each animation at the asked speed.
-  const periods = animations.map((animation) => animation.period / speed);
-  const rampTime = Math.min(hold / 2, Math.max(...periods) / 2);
+  const periods = parts.map((animation) => animation.period / speed);
+  const rampTime = periods.length > 0 ? Math.min(hold / 2, Math.max(...periods) / 2) : 0;
   // At full speed the clock covers its whole range in the hold time less one ramp.
   const peakRate = 1 / (hold - rampTime);
-  const cycles = periods.map((period) => Math.max(1, Math.round((hold - rampTime) / period)));
+  /** @param {number} period */
+  const cyclesOf = (period) => Math.max(1, Math.round((hold - rampTime) / period));
+  const cycles = periods.map(cyclesOf);
   return {
-    timing: { duration: hold, acceleration: peakRate / rampTime, rampTime, peakRate },
+    timing: { duration: hold, acceleration: rampTime > 0 ? peakRate / rampTime : 0, rampTime, peakRate },
     cycles,
-    repeat: cycles.reduce(greatestCommonDivisor),
+    lightCycles: lights.map((animation) => cyclesOf(animation.period / speed)),
+    repeat: cycles.length > 0 ? cycles.reduce(greatestCommonDivisor) : 1,
   };
 }
 
@@ -252,7 +274,7 @@ export function gatherParts(parts, indices) {
  * least `perCycle` looks. The times also include the ends of the ramps of the clock, where
  * the parts are fastest, and times just inside the ramps and on both sides of each key, where
  * the acceleration of a part is largest.
- * @param {PartClock} clock
+ * @param {AnimationClock} clock
  * @param {import('./svg.js').TransformAnimation[]} animations
  * @param {number} perCycle
  * @param {number} limit largest number of evenly spaced looks
@@ -284,4 +306,73 @@ export function partTimes(clock, animations, perCycle, limit, margin) {
     }
   });
   return times;
+}
+
+/**
+ * The value of a light animation at a place in its cycles: a color or an opacity.
+ * @param {import('./svg.js').LightAnimation} animation
+ * @param {number} phase cycles from the start of the animation; any number
+ * @returns {number[]}
+ */
+export function lightValue(animation, phase) {
+  const { times, values, discrete } = animation;
+  const share = phase - Math.floor(phase);
+  // The key at the start of the interval that holds the share.
+  let k = times.length - 1;
+  while (k > 0 && times[k] > share) k--;
+  if (discrete || k === times.length - 1) return values[k];
+  const s = (share - times[k]) / (times[k + 1] - times[k]);
+  return values[k].map((value, i) => value + s * (values[k + 1][i] - value));
+}
+
+/**
+ * The color and the brightness of each animated light at one value of the clock. The color
+ * is at full strength: its strongest channel is 1. The brightness is the strength of the
+ * color against the strongest key of its animation, times each opacity against the largest
+ * opacity of its animation. So the brightest key of each animation is full brightness, as
+ * with the colors of a drawing that does not change.
+ * @param {HoldLights} lights
+ * @param {number} progress value of the clock, 0 to 1
+ * @param {Float32Array} [out]
+ * @returns {Float32Array} red, green, blue, and brightness per light; red is -1 when the color
+ *   does not change, or when it is black at this moment
+ */
+export function lightLevels(lights, progress, out = new Float32Array(lights.lights.length * 4)) {
+  const { animations, clock } = lights;
+  const values = animations.map((animation, index) => lightValue(animation, clock.lightCycles[index] * progress));
+  lights.lights.forEach(({ color, opacities }, index) => {
+    let level = 1;
+    let red = -1;
+    let green = 0;
+    let blue = 0;
+    if (color >= 0) {
+      const [r, g, b] = values[color];
+      const strongest = Math.max(r, g, b);
+      level = strongest / animations[color].peak;
+      if (strongest > 0) {
+        red = r / strongest;
+        green = g / strongest;
+        blue = b / strongest;
+      }
+    }
+    for (const opacity of opacities) level *= values[opacity][0] / animations[opacity].peak;
+    const o = index * 4;
+    out[o] = red;
+    out[o + 1] = green;
+    out[o + 2] = blue;
+    out[o + 3] = level;
+  });
+  return out;
+}
+
+/**
+ * Takes the lights of some points, for example the targets of a formation in the order of the drones.
+ * @param {HoldLights} lights
+ * @param {ArrayLike<number>} indices index of the point to take, per output position
+ * @returns {HoldLights}
+ */
+export function gatherLights(lights, indices) {
+  const lightOf = new Int32Array(indices.length);
+  for (let i = 0; i < indices.length; i++) lightOf[i] = lights.lightOf[indices[i]];
+  return { ...lights, lightOf };
 }

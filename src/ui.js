@@ -515,8 +515,8 @@ export function createUi(actions) {
 
     formationTitle.textContent = `Formation ${view.formation + 1} of ${formations.length}`;
     formationFields.show(formation);
-    // The part speed shows only for a drawing with moving parts.
-    motionFields.show({ ...formation, movingParts: plan.formations[view.formation].parts });
+    // The animation speed shows only for a drawing with animations that can run.
+    motionFields.show({ ...formation, animated: hasAnimations(formation, plan.formations[view.formation]) ? 1 : 0 });
     color.value = formation.color;
     if (formation.source.type === 'svg') colorPattern.add(drawingOption);
     else drawingOption.remove();
@@ -1117,6 +1117,17 @@ function isGradient({ colorPattern }) {
 }
 
 /**
+ * @param {import('./state.js').Formation} formation
+ * @param {import('./plan.js').FormationChecks} checks the checks of the formation, which count
+ *   the moving parts and the animated lights of its drawing
+ * @returns {boolean} true when the SVG drawing of the formation has animations that can run in
+ *   its hold: moving parts, or animated lights with the drawing colors
+ */
+function hasAnimations({ colorPattern }, { parts, lights }) {
+  return parts > 0 || (lights > 0 && colorPattern === 'drawing');
+}
+
+/**
  * Names a flight by its two stops: "Takeoff → 1 Sphere", "1 Sphere → 2 Heart", or
  * "3 Torus → Landing".
  * @param {import('./state.js').Formation[]} formations
@@ -1334,11 +1345,11 @@ function buildStoryboard(list, onSelect, onMove) {
       const turn = formation.turnRate === 0 ? '' : ` · ${formation.turnRate}°/s`;
       const swings = /** @type {const} */ (['sway', 'rock', 'roll']).filter((swing) => formation[`${swing}Angle`] !== 0);
       const motion = swings.length === 0 ? '' : ` · ${swings.join('/')}`;
-      const parts = plan.formations[index].parts > 0 && formation.partSpeed > 0 ? ' · parts' : '';
+      const animated = formation.animationSpeed > 0 && hasAnimations(formation, plan.formations[index]) ? ' · animated' : '';
       const { effect: lightEffect } = formation.flightLights;
       const effect = lightEffect === 'blend' ? '' : ` · ${FLIGHT_EFFECTS[lightEffect].toLowerCase()}`;
       const lights = formation.chase === 'off' ? '' : ' · chase';
-      meta.textContent = `${formation.holdSeconds} s${turn}${motion}${parts}${effect}${lights}`;
+      meta.textContent = `${formation.holdSeconds} s${turn}${motion}${animated}${effect}${lights}`;
       problem.textContent = problems.length > 0 ? '!' : '';
       row.title = problems.join(' ');
     });

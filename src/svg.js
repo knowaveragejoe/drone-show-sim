@@ -10,9 +10,11 @@
 // The reader takes stroke, fill, and color from attributes, from the style attribute, and
 // from the groups around the element. It does not read CSS classes or gradients.
 //
-// The reader also reads the animateTransform elements of the drawing. The outlines under an
-// element with an animated transform are a moving part. The drawing stands as it is at the
-// start of its animations, and `parts.js` moves the parts in the hold of the formation.
+// The reader also reads the animations of the drawing. The outlines under an element with an
+// animated transform (animateTransform) are a moving part. An animate element of a color
+// (stroke, fill, or color) or of an opacity (opacity, stroke-opacity, or fill-opacity) gives
+// the outlines under it an animated light. The drawing stands as it is at the start of its
+// animations, and `animation.js` runs them in the hold of the formation.
 
 import { createRng } from './rng.js';
 import { CLOUD_SIZE } from './shapes.js';
@@ -74,6 +76,11 @@ const NAMED_COLORS = {
 // The properties that give an outline its color. A child element inherits them.
 const PAINT = ['stroke', 'fill', 'color'];
 
+// The properties that an animate element can change in a light: each color property, and
+// the opacities. A child inherits each of them but opacity: an opacity multiplies the
+// opacities of the groups around it.
+const LIGHT_PROPERTIES = new Set([...PAINT, 'opacity', 'stroke-opacity', 'fill-opacity']);
+
 /**
  * A 2D affine transform as SVG writes it: x' = a x + c y + e, y' = b x + d y + f.
  * @typedef {number[]} Matrix [a, b, c, d, e, f]
@@ -87,6 +94,32 @@ const PAINT = ['stroke', 'fill', 'color'];
  * @property {number[] | null} color red, green, blue, each 0 to 1; null when the outline has no color
  * @property {number} part index of the moving part that holds the outline; -1 when the outline does not move
  * @property {number[]} local the points in the frame of the part; `points` when the outline does not move
+ * @property {number} light index of the animated light of the outline; -1 when its light does not change
+ */
+
+/**
+ * An animation of a light, from an animate element: of a color (stroke, fill, or color) or
+ * of an opacity (opacity, stroke-opacity, or fill-opacity). One cycle goes through the keys,
+ * and the next cycle starts again at the first key, as in a browser.
+ * @typedef {object} LightAnimation
+ * @property {'color' | 'opacity'} kind
+ * @property {number[]} times key times, as a share of the cycle: from 0, increasing, at most 1
+ * @property {number[][]} values red, green, and blue at each key, each 0 to 1, for a color; the
+ *   opacity, 0 to 1, for an opacity. A color of none is black: no light.
+ * @property {boolean} discrete true when each key keeps its value until the next key; false
+ *   when the value moves in a straight line from one key to the next
+ * @property {number} peak the largest number of any key: the strongest channel of a color, or
+ *   the largest opacity. The light is at full brightness there.
+ * @property {number} period time of one cycle in the drawing, seconds
+ */
+
+/**
+ * The animated light of some outlines: the animation of their color, if any, and the
+ * animations of the opacities that multiply their brightness.
+ * @typedef {object} DrawingLight
+ * @property {number} color index of the color animation in `Drawing.lightAnimations`; -1 when
+ *   the color does not change
+ * @property {number[]} opacities indices of the opacity animations in `Drawing.lightAnimations`
  */
 
 /**
@@ -120,11 +153,13 @@ const ANIMATED_KINDS = { translate: 2, scale: 2, rotate: 3, skewX: 1, skewY: 1 }
  */
 
 /**
- * The outlines of a drawing, and its moving parts.
+ * The outlines of a drawing, its moving parts, and its animated lights.
  * @typedef {object} Drawing
  * @property {Outline[]} outlines
  * @property {DrawingPart[]} parts
  * @property {TransformAnimation[]} animations the animations that move the parts
+ * @property {DrawingLight[]} lights
+ * @property {LightAnimation[]} lightAnimations the animations that change the lights
  */
 
 /**
@@ -134,8 +169,17 @@ const ANIMATED_KINDS = { translate: 2, scale: 2, rotate: 3, skewX: 1, skewY: 1 }
  * @property {Entry | null} parent
  * @property {Matrix} transform the transform of the element itself
  * @property {Animated[]} animations the animations of its transform, in document order
+ * @property {LightAnimated[]} lights the animations of its light properties, in document order
  * @property {boolean} undrawn true when the browser does not draw the element where it stands
- * @property {Record<string, string>} paint
+ * @property {Record<string, string>} paint the paint properties that the element sets itself
+ */
+
+/**
+ * One animate element of a light property.
+ * @typedef {object} LightAnimated
+ * @property {string} property the property that it changes, such as fill
+ * @property {LightAnimation | null} animation null for a value that does not change
+ * @property {string} value the value at the start of the animation, as the file writes it
  */
 
 /**
@@ -168,19 +212,19 @@ export function readSvg(text) {
   if (!/<([\w.-]+:)?svg[\s/>]/.test(text)) throw new Error('The file is not an SVG drawing.');
 
   /** @type {Entry} */
-  const root = { name: '', parent: null, transform: IDENTITY, animations: [], undrawn: false, paint: {} };
+  const root = { name: '', parent: null, transform: IDENTITY, animations: [], lights: [], undrawn: false, paint: {} };
   /** Open elements, from the root to the current one. */
   const stack = [root];
   /**
    * Each outline in the units of its own element.
-   * @type {{points: number[], color: number[] | null, entry: Entry}[]}
+   * @type {{points: number[], entry: Entry}[]}
    */
   const shapes = [];
   /** Elements by id. The first element with an id wins, as in a browser. @type {Map<string, Entry>} */
   const ids = new Map();
   /**
-   * Each animation in document order, with the element that it moves, or the id of that element.
-   * @type {{target: Entry | string, animated: Animated}[]}
+   * Each animation in document order, with the element that it changes, or the id of that element.
+   * @type {{target: Entry | string, animated: Animated | LightAnimated}[]}
    */
   const animations = [];
 
@@ -200,9 +244,9 @@ export function readSvg(text) {
     const selfClosing = whole.endsWith('/>');
     const attributes = readAttributes(selfClosing ? attributeText.slice(0, -1) : attributeText);
     const parent = stack[stack.length - 1];
-    if (name === 'animateTransform') {
-      // The animation moves the element that its href names, or else the element that holds it.
-      const animated = readAnimation(attributes);
+    if (name === 'animateTransform' || name === 'animate' || name === 'animateColor') {
+      // The animation changes the element that its href names, or else the element that holds it.
+      const animated = name === 'animateTransform' ? readAnimation(attributes) : readLightAnimation(attributes);
       const href = (attributes.href ?? attributes['xlink:href'])?.trim();
       if (animated && href !== undefined) {
         if (href.startsWith('#')) animations.push({ target: href.slice(1), animated });
@@ -213,8 +257,8 @@ export function readSvg(text) {
     const style = readStyle(attributes.style ?? '');
     const hidden = attributes.display === 'none' || style.display === 'none';
     /** @type {Record<string, string>} */
-    const paint = { ...parent.paint };
-    for (const property of PAINT) {
+    const paint = {};
+    for (const property of LIGHT_PROPERTIES) {
       // The style attribute wins over a presentation attribute.
       const value = style[property] ?? attributes[property]?.trim();
       if (value !== undefined && value !== 'inherit') paint[property] = value;
@@ -225,6 +269,7 @@ export function readSvg(text) {
       parent,
       transform: parseTransform(attributes.transform ?? ''),
       animations: [],
+      lights: [],
       undrawn: parent.undrawn || hidden || UNDRAWN.has(name),
       paint,
     };
@@ -232,9 +277,8 @@ export function readSvg(text) {
     if (id && !ids.has(id)) ids.set(id, entry);
 
     if (!entry.undrawn) {
-      const color = paintColor(paint.stroke, paint.color) ?? paintColor(paint.fill, paint.color);
       for (const points of shapeOutlines(name, attributes)) {
-        if (points.length >= 4) shapes.push({ points, color, entry });
+        if (points.length >= 4) shapes.push({ points, entry });
       }
     }
     if (!selfClosing) stack.push(entry);
@@ -243,17 +287,27 @@ export function readSvg(text) {
   // elements when the whole file is read. They keep their document order.
   for (const { target, animated } of animations) {
     const entry = typeof target === 'string' ? ids.get(target) : target;
-    if (entry) entry.animations.push(animated);
+    if (!entry) continue;
+    if ('property' in animated) entry.lights.push(animated);
+    else entry.animations.push(animated);
   }
-  return placeShapes(shapes);
+  const { outlines, parts, animations: moves } = placeShapes(shapes);
+  const { colors, lightOf, lights, lightAnimations } = paintOutlines(shapes.map(({ entry }) => entry));
+  return {
+    outlines: outlines.map((outline, index) => ({ ...outline, color: colors[index], light: lightOf[index] })),
+    parts,
+    animations: moves,
+    lights,
+    lightAnimations,
+  };
 }
 
 /**
  * Places the outlines of the drawing as it is at the start of its animations, and finds its
  * moving parts. The animations of an element come after its outlines in the file, so the
  * reader places the outlines when it has read the whole file.
- * @param {{points: number[], color: number[] | null, entry: Entry}[]} shapes
- * @returns {Drawing}
+ * @param {{points: number[], entry: Entry}[]} shapes
+ * @returns {{outlines: {points: number[], part: number, local: number[]}[], parts: DrawingPart[], animations: TransformAnimation[]}}
  */
 function placeShapes(shapes) {
   /** @type {TransformAnimation[]} */
@@ -331,8 +385,7 @@ function placeShapes(shapes) {
     return part;
   };
 
-  /** @type {Outline[]} */
-  const outlines = shapes.map(({ points, color, entry }) => {
+  const outlines = shapes.map(({ points, entry }) => {
     // The fixed transforms between the outline and the nearest element above it that moves.
     let below = IDENTITY;
     let at = /** @type {Entry | null} */ (entry);
@@ -342,11 +395,11 @@ function placeShapes(shapes) {
     }
     if (!at) {
       const placed = applyMatrix(below, points);
-      return { points: placed, color, part: -1, local: placed };
+      return { points: placed, part: -1, local: placed };
     }
     const part = partOf(at);
     const local = applyMatrix(below, points);
-    return { points: applyMatrix(part.start, local), color, part: part.index, local };
+    return { points: applyMatrix(part.start, local), part: part.index, local };
   });
   return { outlines, parts, animations };
 }
@@ -401,20 +454,8 @@ function readAnimation(attributes) {
   if (!(period > 0 && period < Infinity) || !changes) return { animation: null, value, additive };
 
   // Key times must start at 0, end at 1, and grow. Without them, the keys are evenly spaced.
-  let keyTimes = keys.map((unused, i) => i / (keys.length - 1));
-  const asked = (attributes.keyTimes ?? '')
-    .split(';')
-    .map((time) => time.trim())
-    .filter((time) => time !== '')
-    .map(Number);
-  if (
-    asked.length === keys.length &&
-    asked[0] === 0 &&
-    asked[asked.length - 1] === 1 &&
-    asked.every((time, i) => i === 0 || time > asked[i - 1])
-  ) {
-    keyTimes = asked;
-  }
+  const asked = readKeyTimes(attributes.keyTimes, keys.length, true);
+  const keyTimes = asked ?? keys.map((unused, i) => i / (keys.length - 1));
 
   /** @type {TransformAnimation} */
   let animation;
@@ -486,14 +527,210 @@ function sameMatrix(m, n) {
 }
 
 /**
- * The color of a stroke or a fill.
- * @param {string | undefined} value the stroke or fill value
- * @param {string | undefined} current the color property, for `currentColor`
- * @returns {number[] | null} null for none, a gradient, or a value that the reader does not know
+ * Reads the keyTimes of an animation.
+ * @param {string | undefined} text
+ * @param {number} count the number of values
+ * @param {boolean} toEnd true when the last time must be 1
+ * @returns {number[] | null} null when the text does not give one time per value from 0,
+ *   growing, up to 1
  */
-function paintColor(value, current) {
-  if (value === undefined) return null;
-  return parseColor(value.toLowerCase() === 'currentcolor' ? (current ?? '') : value);
+function readKeyTimes(text, count, toEnd) {
+  const times = (text ?? '')
+    .split(';')
+    .map((time) => time.trim())
+    .filter((time) => time !== '')
+    .map(Number);
+  const last = times[times.length - 1];
+  const valid =
+    times.length === count &&
+    times[0] === 0 &&
+    times.every((time, i) => i === 0 || time > times[i - 1]) &&
+    (toEnd ? last === 1 : last <= 1);
+  return valid ? times : null;
+}
+
+/**
+ * Reads an animate element of a light property. The reader loops every animation, so it does
+ * not read begin, repeatCount, or fill. It reads values, or from and to, with keyTimes and
+ * dur. With calcMode discrete, each value holds until the next key; otherwise the values move
+ * in straight lines, so the reader does not read keySplines.
+ * @param {Record<string, string>} attributes
+ * @returns {LightAnimated | null} null when the element does not animate a light property in a
+ *   way that the reader knows
+ */
+function readLightAnimation(attributes) {
+  const property = (attributes.attributeName ?? '').trim();
+  if (!LIGHT_PROPERTIES.has(property)) return null;
+  const kind = PAINT.includes(property) ? 'color' : 'opacity';
+  /** @type {string[]} */
+  let texts = [];
+  if (attributes.values !== undefined) {
+    texts = attributes.values
+      .split(';')
+      .map((value) => value.trim())
+      .filter((value) => value !== '');
+  } else if (attributes.from !== undefined && attributes.to !== undefined) {
+    texts = [attributes.from.trim(), attributes.to.trim()];
+  }
+  const keys = texts.map(kind === 'color' ? lightColor : opacityValue);
+  if (keys.length === 0 || keys.some((key) => key === null)) return null;
+  const values = /** @type {number[][]} */ (keys);
+  const period = readClock(attributes.dur ?? '');
+  const changes = values.some((key) => key.some((number, i) => number !== values[0][i]));
+  // An animation with no duration shows its first value and stays there.
+  if (!(period > 0 && period < Infinity) || !changes) return { property, animation: null, value: texts[0] };
+
+  const discrete = (attributes.calcMode ?? '').trim() === 'discrete';
+  const count = values.length;
+  // Without key times, the keys are evenly spaced: n steps of a discrete animation fill the
+  // cycle, and the n values of a straight-line animation reach from its start to its end.
+  const times =
+    readKeyTimes(attributes.keyTimes, count, !discrete) ??
+    values.map((unused, i) => (discrete ? i / count : i / (count - 1)));
+  const peak = Math.max(...values.flat());
+  return { property, animation: { kind, times, values, discrete, peak, period }, value: texts[0] };
+}
+
+/**
+ * Reads one color of a light animation. A color of none or transparent is black: no light.
+ * @param {string} text
+ * @returns {number[] | null}
+ */
+function lightColor(text) {
+  const value = text.toLowerCase();
+  if (value === 'none' || value === 'transparent') return [0, 0, 0];
+  return parseColor(value);
+}
+
+/**
+ * Reads one opacity of a light animation: a number, or a percentage.
+ * @param {string} text
+ * @returns {number[] | null} the opacity, 0 to 1; null when the text is not a number
+ */
+function opacityValue(text) {
+  const number = parseFloat(text);
+  if (!Number.isFinite(number)) return null;
+  const share = text.endsWith('%') ? number / 100 : number;
+  return [Math.min(1, Math.max(0, share))];
+}
+
+/**
+ * Finds the color of each outline and its animated light. A color property comes from the
+ * element of the outline, or from the nearest group around it that sets it or animates it, as
+ * a child inherits it in a browser. The outline takes its color from its stroke when the stroke
+ * has a color or an animation, and else from its fill. Each opacity multiplies the opacities
+ * of the groups around it, and the stroke-opacity or the fill-opacity of the paint that gives
+ * the color comes last.
+ *
+ * An animated color starts the outline at its first key, or at its first key with any light.
+ * @param {Entry[]} entries the element of each outline
+ * @returns {{colors: (number[] | null)[], lightOf: number[], lights: DrawingLight[], lightAnimations: LightAnimation[]}}
+ *   the color of each outline at the start of its animations, the index of its animated light
+ *   (-1 for none), each animated light, and the animations of the lights
+ */
+function paintOutlines(entries) {
+  /** @type {LightAnimation[]} */
+  const lightAnimations = [];
+  /** @type {Map<LightAnimation, number>} */
+  const animationIndex = new Map();
+  /** @param {LightAnimation} animation */
+  const indexOf = (animation) => {
+    let index = animationIndex.get(animation);
+    if (index === undefined) {
+      index = lightAnimations.length;
+      lightAnimations.push(animation);
+      animationIndex.set(animation, index);
+    }
+    return index;
+  };
+  /** @type {DrawingLight[]} */
+  const lights = [];
+  /** Each light by its animations, so that outlines with the same animations share one light. @type {Map<string, number>} */
+  const lightIndex = new Map();
+
+  /**
+   * The value of a property that an element sets itself: its last animation, or else its value.
+   * @param {Entry} entry
+   * @param {string} property
+   * @returns {{animation: LightAnimation} | {value: string} | null}
+   */
+  const ownSource = (entry, property) => {
+    for (let k = entry.lights.length - 1; k >= 0; k--) {
+      const { property: name, animation, value } = entry.lights[k];
+      if (name === property) return animation ? { animation } : { value };
+    }
+    const value = entry.paint[property];
+    return value === undefined ? null : { value };
+  };
+  /**
+   * The value of a property that an element inherits.
+   * @param {Entry} entry
+   * @param {string} property
+   */
+  const sourceOf = (entry, property) => {
+    for (let at = /** @type {Entry | null} */ (entry); at; at = at.parent) {
+      const source = ownSource(at, property);
+      if (source) return source;
+    }
+    return null;
+  };
+  /**
+   * The color of a paint: an animation, a color, or null for no color.
+   * @param {Entry} entry
+   * @param {string} property stroke or fill
+   * @returns {{animation: LightAnimation} | {color: number[]} | null}
+   */
+  const paintSource = (entry, property) => {
+    let source = sourceOf(entry, property);
+    if (source && 'value' in source && source.value.trim().toLowerCase() === 'currentcolor') {
+      source = sourceOf(entry, 'color');
+    }
+    if (!source || 'animation' in source) return source;
+    const color = parseColor(source.value);
+    return color && { color };
+  };
+
+  /** @type {(number[] | null)[]} */
+  const colors = [];
+  /** @type {number[]} */
+  const lightOf = [];
+  for (const entry of entries) {
+    const stroke = paintSource(entry, 'stroke');
+    const source = stroke ?? paintSource(entry, 'fill');
+    let color = null;
+    let colorAnimation = -1;
+    if (source && 'color' in source) {
+      color = source.color;
+    } else if (source) {
+      colorAnimation = indexOf(source.animation);
+      const { values } = source.animation;
+      color = values.find((value) => Math.max(...value) > 0) ?? values[0];
+    }
+    colors.push(color);
+
+    /** @type {number[]} */
+    const opacities = [];
+    for (let at = /** @type {Entry | null} */ (entry); at; at = at.parent) {
+      const own = ownSource(at, 'opacity');
+      if (own && 'animation' in own) opacities.push(indexOf(own.animation));
+    }
+    const paintOpacity = sourceOf(entry, stroke ? 'stroke-opacity' : 'fill-opacity');
+    if (paintOpacity && 'animation' in paintOpacity) opacities.push(indexOf(paintOpacity.animation));
+
+    if (colorAnimation < 0 && opacities.length === 0) {
+      lightOf.push(-1);
+      continue;
+    }
+    const key = `${colorAnimation}|${opacities.join(',')}`;
+    let light = lightIndex.get(key);
+    if (light === undefined) {
+      light = lights.length;
+      lights.push({ color: colorAnimation, opacities });
+      lightIndex.set(key, light);
+    }
+    lightOf.push(light);
+  }
+  return { colors, lightOf, lights, lightAnimations };
 }
 
 /**
@@ -540,6 +777,15 @@ export function parseColor(text) {
  * @property {Float32Array | null} colors red, green, blue per point, each 0 to 1; -1 in each
  *   channel for a point on an outline with no color; null when no outline has a color
  * @property {SvgParts | null} parts the moving parts of the drawing; null when it has none
+ * @property {SvgLights | null} lights the animated lights of the drawing; null when it has none
+ */
+
+/**
+ * The animated lights of a drawing, for the points of its candidate cloud.
+ * @typedef {object} SvgLights
+ * @property {LightAnimation[]} animations
+ * @property {DrawingLight[]} lights
+ * @property {Int32Array} lightOf the light of each point; -1 for a point whose light does not change
  */
 
 /**
@@ -566,7 +812,7 @@ export function parseColor(text) {
  * @returns {SvgCloud}
  */
 export function svgCloud(text, seed) {
-  const { outlines, parts, animations } = readSvg(text);
+  const { outlines, parts, animations, lights, lightAnimations } = readSvg(text);
 
   // Every segment, with a running total of the lengths, to pick a point with a chance in
   // proportion to the length.
@@ -611,6 +857,8 @@ export function svgCloud(text, seed) {
   const moving = parts.length > 0;
   const partOf = new Int32Array(moving ? CLOUD_SIZE : 0);
   const local = new Float64Array(moving ? CLOUD_SIZE * 2 : 0);
+  const lit = lights.length > 0;
+  const lightOf = new Int32Array(lit ? CLOUD_SIZE : 0);
   let first = 0;
   for (let i = 0; i < CLOUD_SIZE; i++) {
     // One point in each slice of equal length, so the points are in order along the outlines.
@@ -628,6 +876,7 @@ export function svgCloud(text, seed) {
     cloud[i * 3 + 2] = (centerY - y) / extent;
     const outline = outlines[outlineOf[first]];
     if (colors) colors.set(outline.color ?? NO_COLOR, i * 3);
+    if (lit) lightOf[i] = outline.light;
     if (moving) {
       partOf[i] = outline.part;
       if (outline.part >= 0) {
@@ -638,7 +887,8 @@ export function svgCloud(text, seed) {
       }
     }
   }
-  if (!moving) return { points: cloud, colors, parts: null };
+  const drawingLights = lit ? { animations: lightAnimations, lights, lightOf } : null;
+  if (!moving) return { points: cloud, colors, parts: null, lights: drawingLights };
   // From drawing units to unit space: about the center, at unit size, with up as the second number.
   /** @type {Matrix} */
   const toUnit = [1 / extent, 0, 0, -1 / extent, -centerX / extent, centerY / extent];
@@ -646,7 +896,7 @@ export function svgCloud(text, seed) {
     const [head, ...rest] = factors;
     return { factors: Array.isArray(head) ? [multiply(toUnit, head), ...rest] : [toUnit, ...factors] };
   });
-  return { points: cloud, colors, parts: { animations, parts: unitParts, partOf, local } };
+  return { points: cloud, colors, parts: { animations, parts: unitParts, partOf, local }, lights: drawingLights };
 }
 
 const NO_COLOR = [-1, -1, -1];

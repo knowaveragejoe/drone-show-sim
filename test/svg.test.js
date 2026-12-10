@@ -515,3 +515,126 @@ test('svgCloud gives each point on a moving part its place in the frame of the p
   // A drawing with no moving part has no parts.
   assert.equal(svgCloud(svg('<line x1="0" y1="0" x2="10" y2="0"/>'), 3).parts, null);
 });
+
+// Animated lights.
+
+test('readSvg reads an animate element of a color or an opacity as a light animation', () => {
+  const read = (animate) => readSvg(svg(`<line x1="0" y1="0" x2="10" y2="0" stroke="red">${animate}</line>`));
+  const color = read('<animate attributeName="stroke" values="red; #00ff00 ;none" dur="1.5s"/>');
+  assert.deepEqual(color.lightAnimations, [
+    {
+      kind: 'color',
+      times: [0, 0.5, 1],
+      values: [[1, 0, 0], [0, 1, 0], [0, 0, 0]],
+      discrete: false,
+      peak: 1,
+      period: 1.5,
+    },
+  ]);
+  assert.deepEqual(color.lights, [{ color: 0, opacities: [] }]);
+  assert.equal(color.outlines[0].light, 0);
+  // From and to, a percentage, animateColor, and key times of a discrete animation that end before 1.
+  const opacity = read('<animate attributeName="opacity" from="100%" to="0.25" dur="2s"/>');
+  assert.deepEqual(opacity.lightAnimations[0].values, [[1], [0.25]]);
+  assert.equal(opacity.lightAnimations[0].peak, 1);
+  assert.equal(read('<animateColor attributeName="stroke" from="red" to="blue" dur="1s"/>').lights.length, 1);
+  const steps = read('<animate attributeName="stroke" values="red; blue; lime" keyTimes="0; 0.1; 0.5" calcMode="discrete" dur="1s"/>');
+  assert.deepEqual(steps.lightAnimations[0].times, [0, 0.1, 0.5]);
+  // Key times that do not fit are not used. A straight-line animation must end at 1.
+  const even = read('<animate attributeName="stroke" values="red; blue; lime" keyTimes="0; 0.1; 0.5" dur="1s"/>');
+  assert.deepEqual(even.lightAnimations[0].times, [0, 0.5, 1]);
+  // A value that is not a color, a property that is not a light, and a missing value give nothing.
+  for (const animate of [
+    '<animate attributeName="stroke" values="red; url(#glow)" dur="1s"/>',
+    '<animate attributeName="stroke-width" values="1; 5" dur="1s"/>',
+    '<animate attributeName="opacity" from="1" dur="1s"/>',
+  ]) {
+    const drawing = read(animate);
+    assert.deepEqual(drawing.lights, [], animate);
+    assert.equal(drawing.outlines[0].light, -1);
+  }
+});
+
+test('an animate element with no duration, or with one value, sets the light as a value', () => {
+  for (const animate of [
+    '<animate attributeName="stroke" from="blue" to="lime"/>',
+    '<animate attributeName="stroke" values="blue; blue" dur="1s"/>',
+  ]) {
+    const drawing = readSvg(svg(`<line x1="0" y1="0" x2="10" y2="0" stroke="red">${animate}</line>`));
+    assert.deepEqual(drawing.lights, [], animate);
+    assert.deepEqual(drawing.outlines[0].color, [0, 0, 1]);
+  }
+});
+
+test('an outline takes the animated light of its own element or of the groups around it', () => {
+  const blink = (property, id = '') =>
+    `<animate ${id} attributeName="${property}" values="1; 0" calcMode="discrete" dur="1s"/>`;
+  const drawing = readSvg(
+    svg(
+      // The group animates the stroke color and the opacity.
+      '<g stroke="white">' +
+        '<animate attributeName="stroke" values="red; blue" dur="2s"/>' +
+        blink('opacity') +
+        // 0: inherits the stroke animation of the group, and both opacities.
+        `<g>${blink('opacity')}<line x1="0" y1="0" x2="10" y2="0"/></g>` +
+        // 1: its own stroke is a value, so the animation of the group does not reach it.
+        '<line x1="0" y1="5" x2="10" y2="5" stroke="lime"/>' +
+        // 2: no stroke, so the fill gives its color, and the fill-opacity counts, not the stroke-opacity.
+        `<circle cx="5" cy="5" r="2" stroke="none" fill="yellow" stroke-opacity="1">` +
+        `${blink('fill-opacity')}${blink('stroke-opacity')}</circle>` +
+        // 3: the same animations as 1, so the same light.
+        '<line x1="0" y1="9" x2="10" y2="9" stroke="lime"/>' +
+        '</g>',
+    ),
+  );
+  const [a, b, c, d] = drawing.outlines;
+  assert.deepEqual(a.color, [1, 0, 0]);
+  assert.deepEqual(b.color, [0, 1, 0]);
+  assert.deepEqual(c.color, [1, 1, 0]);
+  const animations = drawing.lightAnimations;
+  const light = (outline) => {
+    const { color, opacities } = drawing.lights[outline.light];
+    return {
+      color: color >= 0 ? animations[color].values : null,
+      opacities: opacities.map((index) => animations[index].values),
+    };
+  };
+  // The opacity of the inner group comes first, then the opacity of the outer group.
+  assert.deepEqual(light(a), { color: [[1, 0, 0], [0, 0, 1]], opacities: [[[1], [0]], [[1], [0]]] });
+  assert.deepEqual(light(b), { color: null, opacities: [[[1], [0]]] });
+  assert.equal(drawing.lights[a.light].opacities.length, 2);
+  assert.notEqual(drawing.lights[a.light].opacities[0], drawing.lights[a.light].opacities[1]);
+  // The fill-opacity of the circle and the opacity of the group.
+  assert.equal(drawing.lights[c.light].opacities.length, 2);
+  assert.equal(d.light, b.light);
+});
+
+test('currentColor follows an animated color property, and an href names the element to light', () => {
+  const drawing = readSvg(
+    svg(
+      '<animate href="#bulb" attributeName="color" values="black; orange" dur="1s"/>' +
+        '<line id="bulb" x1="0" y1="0" x2="10" y2="0" stroke="currentColor"/>',
+    ),
+  );
+  // The light starts dark, so the drone starts in the color of its first light: orange.
+  assert.deepEqual(drawing.outlines[0].color, [1, 0xa5 / 255, 0]);
+  assert.deepEqual(drawing.lightAnimations[drawing.lights[0].color].values[0], [0, 0, 0]);
+});
+
+test('svgCloud gives each point the animated light of its outline', () => {
+  const text = svg(
+    '<line x1="0" y1="0" x2="100" y2="0" stroke="red"/>' +
+      '<line x1="0" y1="50" x2="100" y2="50" stroke="red">' +
+      '<animate attributeName="stroke" values="red; blue" dur="2s"/></line>',
+  );
+  const { lights } = svgCloud(text, 3);
+  assert.ok(lights);
+  assert.equal(lights.lights.length, 1);
+  let lit = 0;
+  for (let i = 0; i < CLOUD_SIZE; i++) {
+    assert.ok(lights.lightOf[i] === -1 || lights.lightOf[i] === 0);
+    if (lights.lightOf[i] === 0) lit++;
+  }
+  near(lit / CLOUD_SIZE, 0.5, 0.01);
+  assert.equal(svgCloud(svg('<line x1="0" y1="0" x2="10" y2="0" stroke="red"/>'), 3).lights, null);
+});

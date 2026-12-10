@@ -35,7 +35,7 @@ import {
   timeOfProgress,
 } from './motion.js';
 import { objCloud } from './obj.js';
-import { gatherParts, partProgress, partTimes, placeParts, planPartClock } from './parts.js';
+import { gatherLights, gatherParts, lightLevels, partProgress, partTimes, placeParts, planClock } from './animation.js';
 import { cellHash, closestSpacing, curvePicks, farthestPointSampler, relaxPicks } from './sample.js';
 import { builtinCloud, isCurve } from './shapes.js';
 import { svgCloud } from './svg.js';
@@ -58,8 +58,10 @@ import { svgCloud } from './svg.js';
  *   in the hold; null for the landing
  * @property {Float32Array | null} body position of each drone in the axes of its formation, about
  *   the formation center, xyz; null for the landing
- * @property {import('./parts.js').HoldParts | null} parts the moving parts of the formation, for the drones;
+ * @property {import('./animation.js').HoldParts | null} parts the moving parts of the formation, for the drones;
  *   null when no part moves in the hold
+ * @property {import('./animation.js').HoldLights | null} drawingLights the animated lights of the formation, for the
+ *   drones; null when no light changes in the hold
  * @property {number} centerHeight height of the formation center, meters
  * @property {Chase | null} chase the light chase of the formation in the hold, if any
  * @property {StepLights} lights what the lights do in the transition
@@ -93,6 +95,7 @@ import { svgCloud } from './svg.js';
  * @property {number} outsideVolume number of targets that are outside the flight volume at some time in the hold
  * @property {HoldSpeeds} motion the fastest motion of a drone in the hold
  * @property {number} parts number of moving parts in the drawing of the formation; 0 for a shape with none
+ * @property {number} lights number of animated lights in the drawing of the formation; 0 for a shape with none
  */
 
 /**
@@ -176,8 +179,10 @@ import { svgCloud } from './svg.js';
  *   null for the takeoff grid
  * @property {Float32Array | null} body xyz per point in the axes of the formation, about its center;
  *   null for the takeoff grid
- * @property {import('./parts.js').HoldParts | null} parts the moving parts, for the points; null when no
+ * @property {import('./animation.js').HoldParts | null} parts the moving parts, for the points; null when no
  *   part moves in the hold
+ * @property {import('./animation.js').HoldLights | null} drawingLights the animated lights, for the points; null when
+ *   no light changes in the hold
  * @property {number} centerHeight height of the formation center, meters; 0 for the takeoff grid
  * @property {HoldCheck} check the results of the checks of the hold
  * @property {string} leaveKey shape and rotation of the stop when the hold ends
@@ -220,6 +225,9 @@ const TURN_SHARE_WITH_SWINGS = 0.5;
 export const CHASE_DIM = 0.12;
 // A light chase fades in at the start of the hold and out at its end, over this time, seconds.
 const CHASE_FADE = 1;
+// The animated lights of a drawing come in at the start of the hold and go out at its end, over
+// this time, seconds.
+export const LIGHT_FADE = 1;
 // How fast the tail of a band fades. A larger number gives a shorter tail.
 const CHASE_TAIL = 3;
 // A flight light effect uses at most this share of the transition to come in, and the same
@@ -294,6 +302,7 @@ export function createPlanner() {
    *   -1 in each channel for a point with no color; null when the shape has no colors
    * @property {boolean} curve true when the shape is curves, so its cloud is in order along them
    * @property {import('./svg.js').SvgParts | null} parts the moving parts of an SVG drawing; null when it has none
+   * @property {import('./svg.js').SvgLights | null} lights the animated lights of an SVG drawing; null when it has none
    * @property {ReturnType<typeof farthestPointSampler>} sampler
    */
   /** Samples of built-in shapes, by name. @type {Map<string, Sample>} */
@@ -310,14 +319,16 @@ export function createPlanner() {
    * @param {boolean} curve
    * @param {Float32Array | null} [colors]
    * @param {import('./svg.js').SvgParts | null} [parts]
+   * @param {import('./svg.js').SvgLights | null} [lights]
    * @returns {Sample}
    */
-  const newSample = (name, cloud, curve, colors = null, parts = null) => ({
+  const newSample = (name, cloud, curve, colors = null, parts = null, lights = null) => ({
     name,
     cloud,
     colors,
     curve,
     parts,
+    lights,
     sampler: farthestPointSampler(cloud),
   });
 
@@ -339,8 +350,8 @@ export function createPlanner() {
     if (source.type === 'obj') {
       sample = newSample(`obj:${source.upAxis}:${contents}`, objCloud(source.text, source.upAxis, seed), false);
     } else {
-      const { points, colors, parts } = svgCloud(source.text, seed);
-      sample = newSample(`svg:${contents}`, points, true, colors, parts);
+      const { points, colors, parts, lights } = svgCloud(source.text, seed);
+      sample = newSample(`svg:${contents}`, points, true, colors, parts, lights);
     }
     fileSamples.set(source, { seed, sample });
     return sample;
@@ -400,6 +411,7 @@ export function createPlanner() {
       motion: null,
       body: null,
       parts: null,
+      drawingLights: null,
       centerHeight: 0,
       check: stillCheck(gridPoints, count, volume),
       leaveKey: 'grid',
@@ -410,7 +422,7 @@ export function createPlanner() {
     };
     const stops = [grid];
     state.formations.forEach((formation, index) => {
-      const { name, cloud, colors, parts: drawingParts } = shapes[index];
+      const { name, cloud, colors, parts: drawingParts, lights: lightSource } = shapes[index];
       // The picked points in unit space, and at the size of the formation: both in the axes
       // of the formation, about its center.
       const unitBody = gather(cloud, picks[index]);
@@ -419,9 +431,16 @@ export function createPlanner() {
       let radius = 0;
       for (let i = 0; i < body.length; i += 3) radius = Math.max(radius, Math.hypot(body[i], body[i + 1]));
       const hold = formation.holdSeconds;
-      // The moving parts of an SVG drawing, when they move in this hold.
-      const clock = drawingParts && planPartClock(drawingParts.animations, hold, formation.partSpeed / 100);
-      /** @type {import('./parts.js').HoldParts | null} */
+      // The animations of an SVG drawing that run in this hold, on one clock. The lights of the
+      // drawing change only with its own colors.
+      const shownLights = formation.colorPattern === 'drawing' ? lightSource : null;
+      const clock = planClock(
+        drawingParts?.animations ?? [],
+        shownLights?.animations ?? [],
+        hold,
+        formation.animationSpeed / 100,
+      );
+      /** @type {import('./animation.js').HoldParts | null} */
       const parts =
         drawingParts && clock
           ? gatherParts(
@@ -433,6 +452,14 @@ export function createPlanner() {
                 local: drawingParts.local,
                 size: formation.size,
               },
+              picks[index],
+            )
+          : null;
+      /** @type {import('./animation.js').HoldLights | null} */
+      const drawingLights =
+        shownLights && clock
+          ? gatherLights(
+              { animations: shownLights.animations, lights: shownLights.lights, clock, lightOf: shownLights.lightOf },
               picks[index],
             )
           : null;
@@ -476,7 +503,7 @@ export function createPlanner() {
         formation.rockSeconds,
         formation.rollAngle,
         formation.rollSeconds,
-        parts ? formation.partSpeed : 0,
+        parts ? formation.animationSpeed : 0,
         ...volume.low,
         ...volume.high,
       ].join('|');
@@ -500,6 +527,7 @@ export function createPlanner() {
         motion,
         body,
         parts,
+        drawingLights,
         centerHeight,
         check: remember(checkKey, () =>
           isMoving(motion) || parts
@@ -732,6 +760,7 @@ export function createPlanner() {
         motion: stop.motion,
         body: stop.body && gather(stop.body, slots),
         parts: stop.parts && gatherParts(stop.parts, slots),
+        drawingLights: stop.drawingLights && gatherLights(stop.drawingLights, slots),
         centerHeight: stop.centerHeight,
         chase: stop.chase && { ...stop.chase, u: gatherValues(stop.chase.u, slots) },
         lights: stepLights(state, previous.formation, stop.formation, ground, count),
@@ -752,6 +781,7 @@ export function createPlanner() {
         outsideVolume: check.outside.reduce((sum, flag) => sum + flag, 0),
         motion: check.speeds,
         parts: shapes[index].parts?.parts.length ?? 0,
+        lights: shapes[index].lights?.lights.length ?? 0,
       };
     });
 
@@ -928,7 +958,7 @@ const MAX_PART_SPACING_LOOKS = 4096;
  * check looks at the whole hold.
  * @param {Float32Array} body the points at their size, at rest, in the axes of the formation
  * @param {import('./motion.js').HoldMotion} motion
- * @param {import('./parts.js').HoldParts} parts
+ * @param {import('./animation.js').HoldParts} parts
  * @param {number} heightScale
  * @returns {number} meters; Infinity for one point
  */
@@ -1342,7 +1372,7 @@ function stillCheck(points, count, bounds) {
  * full turn in a cycle also turns by at most the angle from one time to the next (see
  * `partTimes`).
  * @param {import('./motion.js').HoldMotion} motion
- * @param {import('./parts.js').HoldParts | null} parts the moving parts, if any
+ * @param {import('./animation.js').HoldParts | null} parts the moving parts, if any
  * @param {number} step largest change of the pose, radians
  * @param {number} limit largest number of intervals
  * @returns {number[]} seconds from the start of the hold, in order, from 0 to the end of the hold
@@ -1379,7 +1409,7 @@ const SWING_SAMPLES = 32;
  * @param {import('./motion.js').HoldMotion} motion
  * @param {number} centerHeight meters
  * @param {Bounds} bounds the flight volume
- * @param {import('./parts.js').HoldParts | null} parts the moving parts, if any
+ * @param {import('./animation.js').HoldParts | null} parts the moving parts, if any
  * @returns {HoldCheck}
  */
 function movingCheck(body, motion, centerHeight, bounds, parts) {
@@ -2251,6 +2281,9 @@ export function lightColorAt(plan, colors, time) {
  * The brightness: in a hold with a light chase, bands travel across the formation (see
  * `chaseBrightness`). Otherwise every light is at full brightness.
  *
+ * In a hold, the animated lights of an SVG drawing then change the color and the brightness
+ * of their drones (see `drawingLightsAt`).
+ *
  * In a transition, the flight lights of the step can then change both: Dark, Glimmer,
  * Starburst, Color wave, Bands, Pulse, Dissolve, and Speed glow. An effect comes in at the
  * start of the flight and goes out at its end (see `effectShare`), so the fleet leaves the old
@@ -2285,6 +2318,7 @@ export function lightsAt(plan, time, positions, colors, brightness) {
   const held = offset - step.duration;
   if (held >= 0) {
     chaseBrightness(step, held, count, brightness);
+    if (step.drawingLights && held < step.hold) drawingLightsAt(step, held, count, colors, brightness);
     return;
   }
   brightness.fill(1, 0, count);
@@ -2619,6 +2653,41 @@ function chaseBrightness(step, held, count, out) {
     const glow = (chase.speed >= 0 ? phase : 1 - phase) ** CHASE_TAIL;
     const level = CHASE_DIM + (1 - CHASE_DIM) * glow;
     out[drone] = 1 - fade * (1 - level);
+  }
+}
+
+/** Room for the color and the brightness of each animated light of a drawing. @type {Float32Array} */
+let lightRoom = new Float32Array(0);
+
+/**
+ * Changes the colors and the brightness of the drones to the animated lights of their drawing,
+ * at one time of a hold. An animated light comes in over the first `LIGHT_FADE` seconds of
+ * the hold and goes out over the last ones, so the fleet arrives and leaves in the colors of
+ * the drawing at rest. The brightness multiplies that of a light chase.
+ * @param {Step} step a step whose formation has animated lights in its hold
+ * @param {number} held seconds from the start of the hold, less than the hold
+ * @param {number} count number of drones
+ * @param {Float32Array} colors red, green, blue per drone: the colors at rest, changed in place
+ * @param {Float32Array} brightness one value per drone, changed in place
+ */
+function drawingLightsAt(step, held, count, colors, brightness) {
+  const lights = /** @type {import('./animation.js').HoldLights} */ (step.drawingLights);
+  const size = lights.lights.length * 4;
+  if (lightRoom.length < size) lightRoom = new Float32Array(size);
+  const levels = lightLevels(lights, progressAt(lights.clock.timing, held), lightRoom);
+  const fade = Math.min(1, held / LIGHT_FADE, (step.hold - held) / LIGHT_FADE);
+  for (let drone = 0; drone < count; drone++) {
+    const light = lights.lightOf[drone];
+    if (light < 0) continue;
+    const o = light * 4;
+    // A light whose color does not change, or is black now, keeps its color.
+    if (levels[o] >= 0) {
+      for (let channel = 0; channel < 3; channel++) {
+        const i = drone * 3 + channel;
+        colors[i] += fade * (levels[o + channel] - colors[i]);
+      }
+    }
+    brightness[drone] *= 1 - fade * (1 - levels[o + 3]);
   }
 }
 
