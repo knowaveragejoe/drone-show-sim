@@ -15,7 +15,8 @@ import { BUILTIN_SHAPES } from './shapes.js';
  * @property {boolean} [slider] show a slider next to the number box
  * @property {number} [fallback] value for a project file that does not have the field,
  *   because the file is older than the field
- * @property {string} [dependsOn] the sidebar shows the field only when this other field is not 0
+ * @property {string} [dependsOn] the sidebar shows the field only when this other value is not 0: another
+ *   field, or `movingParts`, the number of moving parts of the drawing of the formation
  * @property {string} [title] a longer explanation, for the tooltip
  * @property {string[]} [effects] for a setting of the flight lights: the effects that use it;
  *   the sidebar shows the field only for them
@@ -47,7 +48,8 @@ export const FORMATION_FIELDS = [
 
 /**
  * The motion of a formation in its hold. The turn goes one way. Sway, rock, and roll swing
- * back and forth and end where they started. All of them can run at the same time.
+ * back and forth and end where they started. All of them can run at the same time. The moving
+ * parts of an SVG drawing move at the part speed, and also end where they started.
  * @type {NumberField[]}
  */
 export const MOTION_FIELDS = [
@@ -58,6 +60,7 @@ export const MOTION_FIELDS = [
   { key: 'rockSeconds', label: 'Rock time', unit: 's', min: 1, max: 60, step: 0.5, fallback: 8, dependsOn: 'rockAngle', title: 'Time of one full rock, toward the audience and back. The hold fits a whole number of rocks.' },
   { key: 'rollAngle', label: 'Roll', unit: '°', min: 0, max: 45, step: 1, slider: true, fallback: 0, title: 'Leans the formation to the left and to the right, by this angle each way.' },
   { key: 'rollSeconds', label: 'Roll time', unit: 's', min: 1, max: 60, step: 0.5, fallback: 8, dependsOn: 'rollAngle', title: 'Time of one full roll, to one side and back. The hold fits a whole number of rolls.' },
+  { key: 'partSpeed', label: 'Part speed', unit: '%', min: 0, max: 400, step: 1, slider: true, fallback: 100, dependsOn: 'movingParts', title: 'Speed of the moving parts of the SVG drawing, as a share of their speed in the drawing. The hold fits a whole number of cycles of each part. 0 stops the parts.' },
 ];
 
 /** The patterns of a light chase. The first one turns the chase off. */
@@ -415,6 +418,8 @@ export const PROJECT_FILE_NAME = 'show.droneshow.json';
  * @property {number} rockSeconds asked time of one full rock, seconds
  * @property {number} rollAngle largest angle of the roll each way, degrees; 0 for no roll
  * @property {number} rollSeconds asked time of one full roll, seconds
+ * @property {number} partSpeed speed of the moving parts of an SVG drawing, percent of their speed in
+ *   the drawing; 0 stops them
  * @property {keyof typeof CHASE_PATTERNS} chase the pattern of the light chase in the hold
  * @property {number} chaseBands number of bright bands of the light chase
  * @property {number} chaseSpeed laps per second of the light chase; negative runs the other way
@@ -444,6 +449,7 @@ const STILL = {
   rockSeconds: 8,
   rollAngle: 0,
   rollSeconds: 8,
+  partSpeed: 100,
 };
 
 /** @returns {State} */

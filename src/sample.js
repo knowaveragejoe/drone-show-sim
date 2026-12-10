@@ -224,7 +224,7 @@ const RELAX_PASSES = 30;
  * @param {number} cellSize edge length of a cell
  * @param {number} capacity largest number of items
  */
-function cellHash(cellSize, capacity) {
+export function cellHash(cellSize, capacity) {
   let size = 64;
   while (size < capacity * 2) size *= 2;
   const mask = size - 1;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { CLOUD_SIZE } from '../src/shapes.js';
-import { parseColor, parsePathData, parseSvg, parseTransform, svgCloud } from '../src/svg.js';
+import { parseColor, parsePathData, parseSvg, parseTransform, readClock, readSvg, svgCloud, transformMatrix } from '../src/svg.js';
 
 function near(actual, expected, tolerance = 1e-9) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} is not near ${expected}`);
@@ -325,4 +325,193 @@ test('svgCloud gives each point the color of its outline', () => {
   }
   // A drawing with no colors at all has no color list.
   assert.equal(svgCloud(svg('<line x1="0" y1="0" x2="10" y2="0"/>'), 1).colors, null);
+});
+
+// Moving parts.
+
+/** Applies an SVG matrix to a point. */
+const apply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+
+/** The transform of a part with its animations at their first values. */
+function startTransform(drawing, part) {
+  return drawing.parts[part].factors.reduce((product, factor) => {
+    const m = typeof factor === 'number' ? transformMatrix(drawing.animations[factor].type, drawing.animations[factor].values[0]) : factor;
+    return [
+      product[0] * m[0] + product[2] * m[1],
+      product[1] * m[0] + product[3] * m[1],
+      product[0] * m[2] + product[2] * m[3],
+      product[1] * m[2] + product[3] * m[3],
+      product[0] * m[4] + product[2] * m[5] + product[4],
+      product[1] * m[4] + product[3] * m[5] + product[5],
+    ];
+  }, [1, 0, 0, 1, 0, 0]);
+}
+
+test('readSvg makes the outlines under an animated transform a moving part', () => {
+  const drawing = readSvg(
+    svg(
+      '<line x1="0" y1="0" x2="10" y2="0"/>' +
+        '<g transform="translate(50 50)"><g>' +
+        '<animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="4s" repeatCount="indefinite"/>' +
+        '<line x1="-20" y1="0" x2="20" y2="0" transform="scale(2)"/><circle cx="0" cy="0" r="5"/></g></g>',
+    ),
+  );
+  assert.deepEqual(drawing.outlines.map((outline) => outline.part), [-1, 0, 0]);
+  assert.equal(drawing.parts.length, 1);
+  assert.deepEqual(drawing.animations, [{ type: 'rotate', times: [0], values: [[0, 0, 0]], delta: [360, 0, 0], period: 4 }]);
+  // The fixed transform below the moving group is in the frame of the part. The one above it
+  // is in the transform of the part.
+  const line = drawing.outlines[1];
+  assert.deepEqual(line.local, [-40, 0, 40, 0]);
+  assert.deepEqual(line.points, [10, 50, 90, 50]);
+  const start = startTransform(drawing, 0);
+  assert.deepEqual(apply(start, -40, 0), [10, 50]);
+  // The line that does not move keeps its points as its frame.
+  assert.equal(drawing.outlines[0].local, drawing.outlines[0].points);
+});
+
+test('readSvg makes an animation that does not come back a cycle forth and back', () => {
+  const [animation] = readSvg(
+    svg(
+      '<line x1="0" y1="0" x2="10" y2="0">' +
+        '<animateTransform attributeName="transform" type="translate" values="0 0; 10 0; 30 5" keyTimes="0; 0.25; 1" dur="2s"/>' +
+        '</line>',
+    ),
+  ).animations;
+  // Forth at two times the speed, then back over the same keys.
+  assert.deepEqual(animation.times, [0, 0.125, 0.5, 0.875]);
+  assert.deepEqual(animation.values, [[0, 0], [10, 0], [30, 5], [10, 0]]);
+  assert.deepEqual(animation.delta, [0, 0]);
+  assert.equal(animation.period, 4);
+
+  // Key times that do not fit the values are not used: the keys are evenly spaced.
+  const [even] = readSvg(
+    svg('<line x1="0" y1="0" x2="10" y2="0"><animateTransform attributeName="transform" type="scale" values="1;2;1" keyTimes="0;1" dur="1s"/></line>'),
+  ).animations;
+  assert.deepEqual(even.times, [0, 0.5]);
+  assert.deepEqual(even.values, [[1, 1], [2, 2]]);
+  assert.equal(even.period, 1);
+});
+
+test('readSvg follows the rules of SVG for an animation that adds or replaces', () => {
+  const line = '<line x1="0" y1="0" x2="10" y2="0"/>';
+  // A replace takes the place of the transform of the element, so the drawing starts with the
+  // first value only.
+  const replaced = readSvg(
+    svg(`<g transform="translate(100 0)"><animateTransform attributeName="transform" type="translate" from="0 5" to="0 9" dur="1s"/>${line}</g>`),
+  );
+  assert.deepEqual(replaced.outlines[0].points, [0, 5, 10, 5]);
+  // A sum comes after the transform of the element.
+  const added = readSvg(
+    svg(`<g transform="translate(100 0)"><animateTransform attributeName="transform" type="translate" from="0 5" to="0 9" dur="1s" additive="sum"/>${line}</g>`),
+  );
+  assert.deepEqual(added.outlines[0].points, [100, 5, 110, 5]);
+  // A by animation starts at no change and adds to the transform.
+  const by = readSvg(
+    svg(`<g transform="translate(100 0)"><animateTransform attributeName="transform" type="rotate" by="360 5 0" dur="1s"/>${line}</g>`),
+  );
+  assert.deepEqual(by.outlines[0].points, [100, 0, 110, 0]);
+  assert.deepEqual(by.animations[0].values, [[0, 5, 0]]);
+  assert.deepEqual(by.animations[0].delta, [360, 0, 0]);
+});
+
+test('readSvg keeps a transform that does not change as a fixed transform', () => {
+  const line = '<line x1="0" y1="0" x2="10" y2="0"/>';
+  const cases = [
+    // No duration: the animation shows its first value.
+    '<animateTransform attributeName="transform" type="translate" from="0 5" to="0 9"/>',
+    // The same value at each key.
+    '<animateTransform attributeName="transform" type="translate" values="0 5; 0 5" dur="1s"/>',
+  ];
+  for (const animation of cases) {
+    const drawing = readSvg(svg(`<g>${animation}${line}</g>`));
+    assert.deepEqual(drawing.parts, []);
+    assert.deepEqual(drawing.outlines[0].points, [0, 5, 10, 5]);
+  }
+  // An animation of another attribute, or of a kind that the reader does not know, does nothing.
+  for (const animation of [
+    '<animateTransform attributeName="gradientTransform" type="rotate" from="0" to="90" dur="1s"/>',
+    '<animateTransform attributeName="transform" type="matrix" from="1 0 0 1 0 0" to="1 0 0 1 9 9" dur="1s"/>',
+  ]) {
+    const drawing = readSvg(svg(`<g transform="translate(0 1)">${animation}${line}</g>`));
+    assert.deepEqual(drawing.parts, []);
+    assert.deepEqual(drawing.outlines[0].points, [0, 1, 10, 1]);
+  }
+});
+
+test('readSvg moves the element that the href of an animation names', () => {
+  const spin = (href) =>
+    `<animateTransform ${href} attributeName="transform" type="rotate" from="0" to="360" dur="2s"/>`;
+  // The animation comes before its element and stands outside it.
+  for (const href of ['href="#blade"', 'xlink:href="#blade"']) {
+    const drawing = readSvg(
+      svg(`${spin(href)}<g><line x1="0" y1="0" x2="10" y2="0"/><line id="blade" x1="0" y1="5" x2="10" y2="5"/></g>`),
+    );
+    assert.deepEqual(
+      drawing.outlines.map((outline) => outline.part),
+      [-1, 0],
+    );
+  }
+  // An href that names no element, or that is not a fragment, moves nothing. The first
+  // element with an id wins.
+  for (const href of ['href="#none"', 'href="other.svg#blade"']) {
+    const drawing = readSvg(svg(`<g>${spin(href)}<line id="blade" x1="0" y1="5" x2="10" y2="5"/></g>`));
+    assert.deepEqual(drawing.parts, []);
+  }
+  const twice = readSvg(
+    svg(`${spin('href="#a"')}<line id="a" x1="0" y1="0" x2="10" y2="0"/><line id="a" x1="0" y1="5" x2="10" y2="5"/>`),
+  );
+  assert.deepEqual(
+    twice.outlines.map((outline) => outline.part),
+    [0, -1],
+  );
+  // Animations of one element keep their document order, also with an href: the replace that
+  // comes last wins.
+  const order = readSvg(
+    svg(
+      `<animateTransform href="#a" attributeName="transform" type="translate" from="0 5" to="0 9" dur="1s"/>` +
+        `<line id="a" x1="0" y1="0" x2="10" y2="0">` +
+        `<animateTransform attributeName="transform" type="translate" from="0 7" to="0 9" dur="1s"/></line>`,
+    ),
+  );
+  assert.deepEqual(order.outlines[0].points, [0, 7, 10, 7]);
+});
+
+test('readClock reads clock values', () => {
+  assert.equal(readClock('2s'), 2);
+  assert.equal(readClock('500ms'), 0.5);
+  assert.equal(readClock(' 1.5 '), 1.5);
+  assert.equal(readClock('2min'), 120);
+  assert.equal(readClock('1h'), 3600);
+  assert.equal(readClock('0:02'), 2);
+  assert.equal(readClock('00:01:02.5'), 62.5);
+  assert.ok(Number.isNaN(readClock('indefinite')));
+  assert.ok(Number.isNaN(readClock('')));
+});
+
+test('svgCloud gives each point on a moving part its place in the frame of the part', () => {
+  const text = svg(
+    '<rect x="0" y="0" width="100" height="100"/>' +
+      '<g transform="translate(50 50)"><line x1="-30" y1="0" x2="30" y2="0">' +
+      '<animateTransform attributeName="transform" type="rotate" from="0" to="-360" dur="8s"/></line></g>',
+  );
+  const { points, parts } = svgCloud(text, 3);
+  assert.ok(parts);
+  assert.equal(parts.partOf.length, CLOUD_SIZE);
+  let moving = 0;
+  const start = startTransform(parts, 0);
+  for (let i = 0; i < CLOUD_SIZE; i++) {
+    if (parts.partOf[i] < 0) continue;
+    moving++;
+    // The transform of the part at the start of the animation takes the point to its place
+    // in unit space: x across and z up.
+    const [x, z] = apply(start, parts.local[i * 2], parts.local[i * 2 + 1]);
+    near(x, points[i * 3], 1e-6);
+    near(z, points[i * 3 + 2], 1e-6);
+    near(parts.local[i * 2 + 1], 0, 1e-9);
+  }
+  // The line is 60 of the 460 units of all outlines.
+  near(moving / CLOUD_SIZE, 60 / 460, 0.01);
+  // A drawing with no moving part has no parts.
+  assert.equal(svgCloud(svg('<line x1="0" y1="0" x2="10" y2="0"/>'), 3).parts, null);
 });

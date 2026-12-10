@@ -386,7 +386,7 @@ export function poseRotation(yaw, forward, side) {
 /**
  * Places the points of a formation: its center plus the rotation of each point.
  * @template {Float32Array | Float64Array} [T=Float32Array]
- * @param {Float32Array} body xyz per point, in the axes of the formation, about its center
+ * @param {Float32Array | Float64Array} body xyz per point, in the axes of the formation, about its center
  * @param {number[]} rotation from `poseRotation`
  * @param {number} centerHeight height of the center, meters; the center is above the origin
  * @param {T} [out] xyz per point; a new 32-bit list when not given

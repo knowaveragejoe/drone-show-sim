@@ -515,7 +515,8 @@ export function createUi(actions) {
 
     formationTitle.textContent = `Formation ${view.formation + 1} of ${formations.length}`;
     formationFields.show(formation);
-    motionFields.show(formation);
+    // The part speed shows only for a drawing with moving parts.
+    motionFields.show({ ...formation, movingParts: plan.formations[view.formation].parts });
     color.value = formation.color;
     if (formation.source.type === 'svg') colorPattern.add(drawingOption);
     else drawingOption.remove();
@@ -1333,10 +1334,11 @@ function buildStoryboard(list, onSelect, onMove) {
       const turn = formation.turnRate === 0 ? '' : ` · ${formation.turnRate}°/s`;
       const swings = /** @type {const} */ (['sway', 'rock', 'roll']).filter((swing) => formation[`${swing}Angle`] !== 0);
       const motion = swings.length === 0 ? '' : ` · ${swings.join('/')}`;
+      const parts = plan.formations[index].parts > 0 && formation.partSpeed > 0 ? ' · parts' : '';
       const { effect: lightEffect } = formation.flightLights;
       const effect = lightEffect === 'blend' ? '' : ` · ${FLIGHT_EFFECTS[lightEffect].toLowerCase()}`;
       const lights = formation.chase === 'off' ? '' : ' · chase';
-      meta.textContent = `${formation.holdSeconds} s${turn}${motion}${effect}${lights}`;
+      meta.textContent = `${formation.holdSeconds} s${turn}${motion}${parts}${effect}${lights}`;
       problem.textContent = problems.length > 0 ? '!' : '';
       row.title = problems.join(' ');
     });

@@ -2362,3 +2362,179 @@ test('turn, sway, rock, and roll run together, and the formation leaves its hold
   for (let i = 0; i < positions.length; i++) near(positions[i], step.end[i], 1e-3);
   assert.deepEqual(formationProblems(plan, 0, state.fleet), []);
 });
+
+// Moving parts.
+
+/** A drawing of a still bar and a blade that turns about its middle, once in 20 seconds. */
+const BLADE_DRAWING =
+  '<svg xmlns="http://www.w3.org/2000/svg">' +
+  '<line x1="-100" y1="60" x2="100" y2="60"/>' +
+  '<line x1="-40" y1="0" x2="40" y2="0">' +
+  '<animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="20s" repeatCount="indefinite"/>' +
+  '</line></svg>';
+
+/** One formation of an SVG drawing with moving parts, 100 meters wide, with a 30 second hold. */
+function bladeState(text = BLADE_DRAWING) {
+  const state = singleState();
+  Object.assign(state.formations[0], {
+    source: { type: 'svg', fileName: 'blade.svg', text },
+    size: 100,
+    centerHeight: 60,
+    holdSeconds: 30,
+    partSpeed: 100,
+  });
+  return state;
+}
+
+/** The drones on the blade, and the height of the hub: the drawing is 200 wide, and its middle is 30 above the hub. */
+function bladeDrones(plan, state) {
+  const step = plan.steps[0];
+  const drones = [];
+  for (let drone = 0; drone < plan.count; drone++) if (step.parts.partOf[drone] >= 0) drones.push(drone);
+  const { size, centerHeight } = state.formations[0];
+  return { drones, hub: [0, 0, centerHeight + (30 / 200) * size] };
+}
+
+test('a moving part turns in the hold, and the hold ends where it started', () => {
+  const state = bladeState();
+  const plan = createPlanner()(state);
+  const step = plan.steps[0];
+  assert.equal(plan.formations[0].parts, 1);
+  assert.ok(step.parts);
+  const { drones, hub } = bladeDrones(plan, state);
+  // The blade is 80 of the 280 units of the drawing.
+  assert.ok(drones.length > 0.2 * plan.count && drones.length < 0.36 * plan.count, `${drones.length} drones`);
+
+  const holdStart = step.start + step.duration;
+  const at = (time) => {
+    const out = new Float32Array(plan.count * 3);
+    positionsAt(plan, time, out);
+    return out;
+  };
+  const start = at(holdStart);
+  const middle = at(holdStart + 12);
+  const end = at(holdStart + 30 - 1e-6);
+  for (let drone = 0; drone < plan.count; drone++) {
+    for (let i = drone * 3; i < drone * 3 + 3; i++) {
+      near(start[i], step.to[i], 1e-3);
+      near(end[i], step.to[i], 1e-3);
+    }
+  }
+  // The drones of the blade turn about the hub, and the drones of the bar stay.
+  let moved = 0;
+  for (let drone = 0; drone < plan.count; drone++) {
+    const o = drone * 3;
+    const distance = Math.hypot(middle[o] - start[o], middle[o + 1] - start[o + 1], middle[o + 2] - start[o + 2]);
+    if (!drones.includes(drone)) {
+      near(distance, 0, 1e-4);
+      assert.equal(speedAt(plan, drone, holdStart + 12), 0);
+      continue;
+    }
+    near(middle[o + 1], 0, 1e-4);
+    const radius = (positions) => Math.hypot(positions[o] - hub[0], positions[o + 2] - hub[2]);
+    near(radius(middle), radius(start), 1e-3);
+    if (radius(start) > 5) {
+      moved++;
+      assert.ok(distance > 1, `drone ${drone} moved ${distance} m`);
+      assert.ok(speedAt(plan, drone, holdStart + 12) > 0);
+    }
+  }
+  assert.ok(moved > 0);
+  // The route of a blade drone traces its circle in the hold.
+  const tip = drones.reduce((best, drone) => (Math.abs(step.to[drone * 3]) > Math.abs(step.to[best * 3]) ? drone : best));
+  const route = routeOf(plan, tip)[0];
+  const corners = step.legs.length + 1;
+  assert.ok(route.length / 3 > corners + 20);
+  const tipRadius = Math.hypot(step.to[tip * 3] - hub[0], step.to[tip * 3 + 2] - hub[2]);
+  for (let k = corners; k < route.length / 3; k++) {
+    near(Math.hypot(route[k * 3] - hub[0], route[k * 3 + 2] - hub[2]), tipRadius, 1e-3);
+  }
+});
+
+test('the checks of the hold see the moving parts', () => {
+  const state = bladeState();
+  const plan = createPlanner()(state);
+  const step = plan.steps[0];
+  const { drones, hub } = bladeDrones(plan, state);
+  // One turn in 30 seconds less a ramp of 10: a peak of 1/20 turn per second.
+  assert.deepEqual(step.parts.clock.cycles, [1]);
+  const reach = Math.max(...drones.map((drone) => Math.hypot(step.to[drone * 3] - hub[0], step.to[drone * 3 + 2] - hub[2])));
+  const peak = (2 * Math.PI * reach) / 20;
+  const { motion } = plan.formations[0];
+  near(motion.speed, peak, peak * 1e-3);
+  // The blade turns in the plane that faces the audience, so its tips climb and descend.
+  near(motion.horizontalSpeed, peak, peak * 1e-2);
+  near(motion.climbSpeed, peak, peak * 1e-2);
+  near(motion.descentSpeed, peak, peak * 1e-2);
+  assert.ok(motion.acceleration > (peak * peak) / reach);
+  assert.equal(step.peakSpeed >= peak * 0.999, true);
+  // Twice the part speed: 2.5 turns in 25 seconds, so 3.
+  const fast = createPlanner()({ ...state, formations: [{ ...state.formations[0], partSpeed: 200 }] });
+  assert.deepEqual(fast.steps[0].parts.clock.cycles, [3]);
+  assert.ok(fast.formations[0].motion.speed > 1.5 * motion.speed);
+  // No part speed: the drawing stands still.
+  const still = createPlanner()({ ...state, formations: [{ ...state.formations[0], partSpeed: 0 }] });
+  assert.equal(still.steps[0].parts, null);
+  assert.equal(still.formations[0].motion.speed, 0);
+  assert.equal(still.formations[0].parts, 1);
+});
+
+test('the spacing check finds the moment when a moving part comes close', () => {
+  // With one spacing in all directions, the blade far from the bar keeps the spacing of the
+  // drawing at rest, on the safe side by at most a little.
+  const state = bladeState();
+  const planner = createPlanner();
+  const plan = planner(state);
+  const still = planner({ ...state, formations: [{ ...state.formations[0], partSpeed: 0 }] });
+  const spacing = plan.formations[0].spacing;
+  assert.ok(spacing <= still.formations[0].spacing && spacing > 0.99 * still.formations[0].spacing, `${spacing}`);
+
+  // With a larger vertical spacing, the drones of the blade come closer as it stands up.
+  const tall = { ...state, fleet: { ...state.fleet, minVerticalSpacing: 2 * state.fleet.minSpacing } };
+  const standing = planner(tall).formations[0].spacing;
+  const lying = planner({ ...tall, formations: [{ ...state.formations[0], partSpeed: 0 }] }).formations[0].spacing;
+  assert.ok(standing < 0.6 * lying, `${standing} and ${lying}`);
+
+  // A blade that sweeps across the bar comes very close to its drones.
+  const crossing = BLADE_DRAWING.replace('y1="60" x2="100" y2="60"', 'y1="20" x2="100" y2="20"');
+  const crossed = planner(bladeState(crossing));
+  assert.ok(crossed.formations[0].spacing < 0.2 * crossed.steps[0].closestApproach, `${crossed.formations[0].spacing}`);
+  const problems = findProblems(bladeState(crossing), crossed);
+  assert.ok(problems.some((problem) => problem.kind === 'spacing'));
+  // The focus on the problem is a time in the hold, and two drones: one on the blade.
+  const problem = problems.find((each) => each.kind === 'spacing');
+  const focus = problemFocus(crossed, problem, state.fleet);
+  const step = crossed.steps[0];
+  assert.ok(focus.time > step.start + step.duration);
+  assert.equal(focus.drones.length, 2);
+  assert.ok(focus.drones.some((drone) => step.parts.partOf[drone] >= 0));
+});
+
+test('a turn makes room for the moving parts, and the volume check follows the parts', () => {
+  // With moving parts, the ramps of a turn use a share of the acceleration limit, as with a swing.
+  const state = bladeState();
+  state.formations[0].turnRate = 2;
+  const planner = createPlanner();
+  const turning = planner(state).steps[0].motion.turn;
+  const swaying = planner({ ...state, formations: [{ ...state.formations[0], partSpeed: 0, swayAngle: 5 }] }).steps[0]
+    .motion.turn;
+  const alone = planner({ ...state, formations: [{ ...state.formations[0], partSpeed: 0 }] }).steps[0].motion.turn;
+  assert.deepEqual(turning, swaying);
+  assert.ok(turning.timing.rampTime > 1.5 * alone.timing.rampTime);
+
+  // The hub is 15 meters above the center, and the blade reaches 20 meters from it. At a
+  // center height of 90 meters, the blade lies at 105 meters at rest, and the tip of the
+  // standing blade is at 125 meters: above the top of the flight volume at 120 meters.
+  const high = bladeState();
+  high.formations[0].centerHeight = 90;
+  const plan = planner(high);
+  assert.ok(plan.formations[0].outsideVolume > 0);
+  const problem = findProblems(high, plan).find((each) => each.kind === 'outside');
+  assert.ok(problem);
+  // The drones outside are drones of the blade.
+  const focus = problemFocus(plan, problem, high.fleet);
+  assert.ok(focus.drones.length > 0);
+  assert.ok(focus.drones.every((drone) => plan.steps[0].parts.partOf[drone] >= 0));
+  const still = planner({ ...high, formations: [{ ...high.formations[0], partSpeed: 0 }] });
+  assert.equal(still.formations[0].outsideVolume, 0);
+});

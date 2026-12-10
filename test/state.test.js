@@ -396,3 +396,15 @@ test('the label of a shape is the name of a built-in shape, or the name of the i
   const obj = { type: 'obj', fileName: 'tree.obj', upAxis: 'y', text: '' };
   assert.equal(shapeLabel({ ...formation, source: obj }), 'tree.obj');
 });
+
+test('a project file from before moving parts existed loads with the parts at their own speed', () => {
+  const loaded = parseProject(fileWith((data) => data.formations.forEach((formation) => delete formation.partSpeed)));
+  for (const formation of loaded.formations) assert.equal(formation.partSpeed, 100);
+  assert.throws(
+    () => parseProject(fileWith((data) => (data.formations[0].partSpeed = 500))),
+    /formation 1: partSpeed must be a number from 0 to 400/,
+  );
+  // The sidebar shows the part speed only for a drawing with moving parts.
+  const field = MOTION_FIELDS.find((each) => each.key === 'partSpeed');
+  assert.equal(field?.dependsOn, 'movingParts');
+});

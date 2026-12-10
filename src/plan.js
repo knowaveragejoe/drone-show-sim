@@ -35,7 +35,8 @@ import {
   timeOfProgress,
 } from './motion.js';
 import { objCloud } from './obj.js';
-import { closestSpacing, curvePicks, farthestPointSampler, relaxPicks } from './sample.js';
+import { gatherParts, partProgress, partTimes, placeParts, planPartClock } from './parts.js';
+import { cellHash, closestSpacing, curvePicks, farthestPointSampler, relaxPicks } from './sample.js';
 import { builtinCloud, isCurve } from './shapes.js';
 import { svgCloud } from './svg.js';
 
@@ -57,6 +58,8 @@ import { svgCloud } from './svg.js';
  *   in the hold; null for the landing
  * @property {Float32Array | null} body position of each drone in the axes of its formation, about
  *   the formation center, xyz; null for the landing
+ * @property {import('./parts.js').HoldParts | null} parts the moving parts of the formation, for the drones;
+ *   null when no part moves in the hold
  * @property {number} centerHeight height of the formation center, meters
  * @property {Chase | null} chase the light chase of the formation in the hold, if any
  * @property {StepLights} lights what the lights do in the transition
@@ -89,6 +92,7 @@ import { svgCloud } from './svg.js';
  *   negative is below the ground
  * @property {number} outsideVolume number of targets that are outside the flight volume at some time in the hold
  * @property {HoldSpeeds} motion the fastest motion of a drone in the hold
+ * @property {number} parts number of moving parts in the drawing of the formation; 0 for a shape with none
  */
 
 /**
@@ -172,6 +176,8 @@ import { svgCloud } from './svg.js';
  *   null for the takeoff grid
  * @property {Float32Array | null} body xyz per point in the axes of the formation, about its center;
  *   null for the takeoff grid
+ * @property {import('./parts.js').HoldParts | null} parts the moving parts, for the points; null when no
+ *   part moves in the hold
  * @property {number} centerHeight height of the formation center, meters; 0 for the takeoff grid
  * @property {HoldCheck} check the results of the checks of the hold
  * @property {string} leaveKey shape and rotation of the stop when the hold ends
@@ -287,6 +293,7 @@ export function createPlanner() {
    * @property {Float32Array | null} colors color of each point of the cloud, from an SVG drawing;
    *   -1 in each channel for a point with no color; null when the shape has no colors
    * @property {boolean} curve true when the shape is curves, so its cloud is in order along them
+   * @property {import('./svg.js').SvgParts | null} parts the moving parts of an SVG drawing; null when it has none
    * @property {ReturnType<typeof farthestPointSampler>} sampler
    */
   /** Samples of built-in shapes, by name. @type {Map<string, Sample>} */
@@ -302,13 +309,15 @@ export function createPlanner() {
    * @param {Float32Array} cloud
    * @param {boolean} curve
    * @param {Float32Array | null} [colors]
+   * @param {import('./svg.js').SvgParts | null} [parts]
    * @returns {Sample}
    */
-  const newSample = (name, cloud, curve, colors = null) => ({
+  const newSample = (name, cloud, curve, colors = null, parts = null) => ({
     name,
     cloud,
     colors,
     curve,
+    parts,
     sampler: farthestPointSampler(cloud),
   });
 
@@ -330,8 +339,8 @@ export function createPlanner() {
     if (source.type === 'obj') {
       sample = newSample(`obj:${source.upAxis}:${contents}`, objCloud(source.text, source.upAxis, seed), false);
     } else {
-      const { points, colors } = svgCloud(source.text, seed);
-      sample = newSample(`svg:${contents}`, points, true, colors);
+      const { points, colors, parts } = svgCloud(source.text, seed);
+      sample = newSample(`svg:${contents}`, points, true, colors, parts);
     }
     fileSamples.set(source, { seed, sample });
     return sample;
@@ -390,6 +399,7 @@ export function createPlanner() {
       spacing: count > 1 ? gridSpacing : Infinity,
       motion: null,
       body: null,
+      parts: null,
       centerHeight: 0,
       check: stillCheck(gridPoints, count, volume),
       leaveKey: 'grid',
@@ -400,7 +410,7 @@ export function createPlanner() {
     };
     const stops = [grid];
     state.formations.forEach((formation, index) => {
-      const { name, cloud, colors } = shapes[index];
+      const { name, cloud, colors, parts: drawingParts } = shapes[index];
       // The picked points in unit space, and at the size of the formation: both in the axes
       // of the formation, about its center.
       const unitBody = gather(cloud, picks[index]);
@@ -409,10 +419,27 @@ export function createPlanner() {
       let radius = 0;
       for (let i = 0; i < body.length; i += 3) radius = Math.max(radius, Math.hypot(body[i], body[i + 1]));
       const hold = formation.holdSeconds;
-      // A turn ramp uses the whole acceleration limit. With a swing at the same time, it uses
-      // part of the limit, so that the swing has room.
+      // The moving parts of an SVG drawing, when they move in this hold.
+      const clock = drawingParts && planPartClock(drawingParts.animations, hold, formation.partSpeed / 100);
+      /** @type {import('./parts.js').HoldParts | null} */
+      const parts =
+        drawingParts && clock
+          ? gatherParts(
+              {
+                animations: drawingParts.animations,
+                parts: drawingParts.parts,
+                clock,
+                partOf: drawingParts.partOf,
+                local: drawingParts.local,
+                size: formation.size,
+              },
+              picks[index],
+            )
+          : null;
+      // A turn ramp uses the whole acceleration limit. With a swing or moving parts at the same
+      // time, it uses part of the limit, so that they have room.
       const swings = formation.swayAngle !== 0 || formation.rockAngle !== 0 || formation.rollAngle !== 0;
-      const turnAcceleration = swings ? maxAcceleration * TURN_SHARE_WITH_SWINGS : maxAcceleration;
+      const turnAcceleration = swings || parts ? maxAcceleration * TURN_SHARE_WITH_SWINGS : maxAcceleration;
       /** @type {import('./motion.js').HoldMotion} */
       const motion = {
         hold,
@@ -449,6 +476,7 @@ export function createPlanner() {
         formation.rockSeconds,
         formation.rollAngle,
         formation.rollSeconds,
+        parts ? formation.partSpeed : 0,
         ...volume.low,
         ...volume.high,
       ].join('|');
@@ -462,15 +490,21 @@ export function createPlanner() {
         unit,
         // The spacing comes from the canonical copy, so that it is exactly the same for every
         // height. A tilt or a swing changes the heights of the points, so with a vertical
-        // spacing the hold needs a look at more poses.
+        // spacing the hold needs a look at more poses. Moving parts change the distances
+        // themselves, so they need a look at the whole motion.
         spacing: remember(`spacing|${checkKey}|${heightScale}`, () =>
-          holdSpacing(unit, body, motion, formation.size, heightScale),
+          parts
+            ? partSpacing(body, motion, parts, heightScale)
+            : holdSpacing(unit, body, motion, formation.size, heightScale),
         ),
         motion,
         body,
+        parts,
         centerHeight,
         check: remember(checkKey, () =>
-          isMoving(motion) ? movingCheck(body, motion, centerHeight, volume) : stillCheck(points, count, volume),
+          isMoving(motion) || parts
+            ? movingCheck(body, motion, centerHeight, volume, parts)
+            : stillCheck(points, count, volume),
         ),
         leaveKey: turn ? `${family}:${formation.yaw + turn.angle / DEGREE}:${pose}` : key,
         leavePoints: turn ? placeBody(body, leave, centerHeight) : points,
@@ -697,6 +731,7 @@ export function createPlanner() {
         to: arrival,
         motion: stop.motion,
         body: stop.body && gather(stop.body, slots),
+        parts: stop.parts && gatherParts(stop.parts, slots),
         centerHeight: stop.centerHeight,
         chase: stop.chase && { ...stop.chase, u: gatherValues(stop.chase.u, slots) },
         lights: stepLights(state, previous.formation, stop.formation, ground, count),
@@ -716,6 +751,7 @@ export function createPlanner() {
         lowestTarget: check.lowest,
         outsideVolume: check.outside.reduce((sum, flag) => sum + flag, 0),
         motion: check.speeds,
+        parts: shapes[index].parts?.parts.length ?? 0,
       };
     });
 
@@ -861,11 +897,169 @@ function holdSpacing(unit, body, motion, size, heightScale) {
   const tilted = motion.forward !== 0 || motion.side !== 0;
   const leans = motion.rock !== null || motion.roll !== null || (tilted && (motion.turn !== null || motion.sway !== null));
   if (heightScale === 1 || !leans) return smallest;
-  for (const time of holdTimes(motion, SPACING_STEP, MAX_SPACING_POSES)) {
+  for (const time of holdTimes(motion, null, SPACING_STEP, MAX_SPACING_POSES)) {
     const points = placeBody(body, poseRotation(...holdAngles(motion, time)), 0);
     smallest = Math.min(smallest, closestSpacing(spacingCopy(points, 1, heightScale), count));
   }
   return smallest;
+}
+
+// The spacing check of moving parts looks at least this many times in each cycle of a part,
+// and more, until the true paths bend away from the straight lines between the looks by at
+// most `PART_SPACING_BEND` of the spacing. It looks at most `MAX_PART_SPACING_LOOKS` times.
+const PART_SPACING_LOOKS = 64;
+const PART_SPACING_BEND = 0.0025;
+const MAX_PART_SPACING_LOOKS = 4096;
+
+/**
+ * The smallest spacing of a formation with moving parts in its hold, for the spacing checks
+ * (see `spacingCopy`). The result is on the safe side: the true smallest spacing is at most a
+ * little larger.
+ *
+ * The check looks at the drones many times, and joins the places of each drone with straight
+ * lines. Between two looks, all drones move along their lines together, so the closest
+ * approach of two drones on their lines is exact, as in `closestApproach`. The true path of
+ * a drone bends away from its line by about 1/8 of the change of its move from one look to
+ * the next. The check takes off twice that bend for each of the two drones of a pair.
+ *
+ * Two drones that do not move keep their distance. When the pose does not change the
+ * distances (see `holdSpacing`), the parts go through the same places in each repeat of the
+ * part clock, so the check looks at one repeat only. Otherwise every drone moves, and the
+ * check looks at the whole hold.
+ * @param {Float32Array} body the points at their size, at rest, in the axes of the formation
+ * @param {import('./motion.js').HoldMotion} motion
+ * @param {import('./parts.js').HoldParts} parts
+ * @param {number} heightScale
+ * @returns {number} meters; Infinity for one point
+ */
+function partSpacing(body, motion, parts, heightScale) {
+  const count = body.length / 3;
+  if (count < 2) return Infinity;
+  const tilted = motion.forward !== 0 || motion.side !== 0;
+  const leans =
+    heightScale !== 1 &&
+    (motion.rock !== null || motion.roll !== null || (tilted && (motion.turn !== null || motion.sway !== null)));
+  const { clock } = parts;
+  const hold = clock.timing.duration;
+  const arrive = poseRotation(motion.yaw, motion.forward, motion.side);
+  const moving = Uint8Array.from(parts.partOf, (part) => (leans || part >= 0 ? 1 : 0));
+  const shape = new Float64Array(count * 3);
+  /**
+   * Writes the points for the spacing check at one look.
+   * @param {number} look
+   * @param {number} looks number of intervals between looks
+   * @param {Float64Array} out
+   */
+  const place = (look, looks, out) => {
+    if (leans) {
+      const time = (look / looks) * hold;
+      placeParts(parts, body, partProgress(parts, time), shape);
+      placeBody(shape, poseRotation(...holdAngles(motion, time)), 0, out);
+    } else {
+      placeParts(parts, body, look / looks / clock.repeat, shape);
+      placeBody(shape, arrive, 0, out);
+    }
+    for (let i = 2; i < out.length; i += 3) out[i] *= heightScale;
+    return out;
+  };
+
+  // A first pass finds how much the paths bend, and the longest move from one look to the next.
+  const cycles = Math.max(...clock.cycles) / (leans ? 1 : clock.repeat);
+  const swingLooks = leans ? (angularSpeedBound(motion) * hold) / SPACING_STEP : 0;
+  let looks = Math.min(MAX_PART_SPACING_LOOKS, Math.ceil(Math.max(PART_SPACING_LOOKS * cycles, swingLooks)));
+  let buffers = [0, 1, 2].map(() => new Float64Array(count * 3));
+  const first = place(0, looks, new Float64Array(count * 3));
+  const scale = closestSpacing(Float32Array.from(first), count);
+  /**
+   * Looks at the drones at the ends of each interval, and calls a function for each interval.
+   * @param {number} intervals
+   * @param {(previous: Float64Array, next: Float64Array) => void} visit
+   */
+  const pass = (intervals, visit) => {
+    let bend = 0;
+    let longest = 0;
+    let [before, previous, next] = buffers;
+    place(0, intervals, previous);
+    for (let look = 1; look <= intervals; look++) {
+      place(look, intervals, next);
+      for (let i = 0; i < count; i++) {
+        if (!moving[i]) continue;
+        const o = i * 3;
+        const move = Math.hypot(next[o] - previous[o], next[o + 1] - previous[o + 1], next[o + 2] - previous[o + 2]);
+        longest = Math.max(longest, move);
+        if (look >= 2) {
+          bend = Math.max(
+            bend,
+            Math.hypot(
+              before[o] - 2 * previous[o] + next[o],
+              before[o + 1] - 2 * previous[o + 1] + next[o + 1],
+              before[o + 2] - 2 * previous[o + 2] + next[o + 2],
+            ),
+          );
+        }
+      }
+      visit(previous, next);
+      [before, previous, next] = [previous, next, before];
+    }
+    buffers = [before, previous, next];
+    return { bend, longest };
+  };
+  const rough = pass(looks, () => {});
+  // The bend shrinks with the square of the time between looks.
+  const wanted = Math.ceil(looks * Math.sqrt(rough.bend / (2 * PART_SPACING_BEND * scale)));
+  if (wanted > looks) looks = Math.min(MAX_PART_SPACING_LOOKS, wanted);
+
+  // The drones that do not move, and their spacing.
+  const still = [];
+  for (let i = 0; i < count; i++) if (!moving[i]) still.push(i);
+  const stillPoints = new Float32Array(still.length * 3);
+  still.forEach((i, k) => stillPoints.set(first.subarray(i * 3, i * 3 + 3), k * 3));
+  let smallest = closestSpacing(stillPoints, still.length);
+
+  // A pair that comes closer than the first spacing is at most this far apart at the middle
+  // of an interval, so the search of the 27 cells around a drone finds it.
+  const cellSize = scale + rough.longest;
+  const stillHash = cellHash(cellSize, count);
+  for (const i of still) stillHash.add(i, first[i * 3], first[i * 3 + 1], first[i * 3 + 2]);
+  const movingHash = cellHash(cellSize, count);
+  const middle = new Float64Array(count * 3);
+  let closest = Infinity;
+  const fine = pass(looks, (previous, next) => {
+    movingHash.clear();
+    for (let i = 0; i < count; i++) {
+      if (!moving[i]) continue;
+      const o = i * 3;
+      middle[o] = (previous[o] + next[o]) / 2;
+      middle[o + 1] = (previous[o + 1] + next[o + 1]) / 2;
+      middle[o + 2] = (previous[o + 2] + next[o + 2]) / 2;
+      movingHash.add(i, middle[o], middle[o + 1], middle[o + 2]);
+    }
+    for (let i = 0; i < count; i++) {
+      if (!moving[i]) continue;
+      const o = i * 3;
+      /** @param {number} j */
+      const meet = (j) => {
+        // The offset between the two drones at the start of the interval, and its change.
+        const p = j * 3;
+        const ox = previous[o] - previous[p];
+        const oy = previous[o + 1] - previous[p + 1];
+        const oz = previous[o + 2] - previous[p + 2];
+        const cx = next[o] - next[p] - ox;
+        const cy = next[o + 1] - next[p + 1] - oy;
+        const cz = next[o + 2] - next[p + 2] - oz;
+        const change = cx * cx + cy * cy + cz * cz;
+        const share = change > 0 ? Math.min(1, Math.max(0, -(ox * cx + oy * cy + oz * cz) / change)) : 0;
+        closest = Math.min(closest, Math.hypot(ox + share * cx, oy + share * cy, oz + share * cz));
+      };
+      stillHash.near(middle[o], middle[o + 1], middle[o + 2], meet);
+      movingHash.near(middle[o], middle[o + 1], middle[o + 2], (j) => {
+        if (j > i) meet(j);
+      });
+    }
+  });
+  // Twice the bend for each drone of the pair. The bend of one interval is about 1/8 of the
+  // change of the move, and `fine.bend` is that change.
+  return Math.max(0, Math.min(smallest, closest - fine.bend / 2));
 }
 
 /**
@@ -1144,13 +1338,16 @@ function stillCheck(points, count, bounds) {
  * Times in a hold at which to look at the pose. From one time to the next the pose changes
  * by at most one angle, and each swing gets at least `SWING_SAMPLES` looks. The times also
  * include the ends of the ramps of a turn, where the turn is fastest, and times just inside
- * the ramps, where its acceleration is largest.
+ * the ramps, where its acceleration is largest. With moving parts, a part that turns by one
+ * full turn in a cycle also turns by at most the angle from one time to the next (see
+ * `partTimes`).
  * @param {import('./motion.js').HoldMotion} motion
+ * @param {import('./parts.js').HoldParts | null} parts the moving parts, if any
  * @param {number} step largest change of the pose, radians
  * @param {number} limit largest number of intervals
  * @returns {number[]} seconds from the start of the hold, in order, from 0 to the end of the hold
  */
-function holdTimes(motion, step, limit) {
+function holdTimes(motion, parts, step, limit) {
   const { hold, turn } = motion;
   const cycles = Math.max(...[motion.sway, motion.rock, motion.roll].map((swing) => swing?.cycles ?? 0));
   const wanted = Math.max(Math.ceil((angularSpeedBound(motion) * hold) / step), cycles * SWING_SAMPLES);
@@ -1163,6 +1360,10 @@ function holdTimes(motion, step, limit) {
     const inside = Math.max(0, ramp - 2 * DERIVATIVE_STEP);
     times.push(ramp, hold - ramp, inside, hold - inside);
   }
+  if (parts) {
+    const perCycle = Math.ceil((2 * Math.PI) / step);
+    times.push(...partTimes(parts.clock, parts.animations, perCycle, limit, 2 * DERIVATIVE_STEP));
+  }
   return [...new Set(times)].sort((a, b) => a - b);
 }
 
@@ -1171,45 +1372,70 @@ function holdTimes(motion, step, limit) {
 const SWING_SAMPLES = 32;
 
 /**
- * The checks of a hold in which the formation moves. The check looks at the pose many
- * times (see `CHECK_STEP`). At each time it finds the position of each point, and from the
- * positions a short time before and after, its velocity and its acceleration.
- * @param {Float32Array} body xyz per point, in the axes of the formation, about its center
+ * The checks of a hold in which the formation or its parts move. The check looks at the
+ * drones many times (see `CHECK_STEP`). At each time it finds the position of each point, and
+ * from the positions a short time before and after, its velocity and its acceleration.
+ * @param {Float32Array} body xyz per point at rest, in the axes of the formation, about its center
  * @param {import('./motion.js').HoldMotion} motion
  * @param {number} centerHeight meters
  * @param {Bounds} bounds the flight volume
+ * @param {import('./parts.js').HoldParts | null} parts the moving parts, if any
  * @returns {HoldCheck}
  */
-function movingCheck(body, motion, centerHeight, bounds) {
+function movingCheck(body, motion, centerHeight, bounds, parts) {
   const count = body.length / 3;
   const outside = new Uint8Array(count);
   let lowest = Infinity;
   const speeds = { ...NO_SPEEDS };
   const { hold } = motion;
-  /** @param {number} time */
-  const rotationAt = (time) => poseRotation(...holdAngles(motion, Math.min(hold, Math.max(0, time))));
-  for (const time of holdTimes(motion, CHECK_STEP, MAX_CHECK_SAMPLES)) {
+  // When only the parts move, the other points stay where they are, so one look at them is enough.
+  const rigid = isMoving(motion);
+  /** @type {number[]} */
+  const active = [];
+  const arriveRotation = poseRotation(motion.yaw, motion.forward, motion.side);
+  const arrive = placeBody(body, arriveRotation, centerHeight, new Float64Array(count * 3));
+  for (let i = 0; i < count; i++) {
+    if (rigid || (parts && parts.partOf[i] >= 0)) {
+      active.push(i);
+      continue;
+    }
+    if (!isInside(arrive[i * 3], arrive[i * 3 + 1], arrive[i * 3 + 2], bounds)) outside[i] = 1;
+    lowest = Math.min(lowest, arrive[i * 3 + 2]);
+  }
+  const shape = parts ? new Float64Array(count * 3) : body;
+  /**
+   * Writes the positions of the points at a time in the hold.
+   * @param {number} time
+   * @param {Float64Array} out
+   */
+  const placeAt = (time, out) => {
+    const clamped = Math.min(hold, Math.max(0, time));
+    if (parts) placeParts(parts, body, partProgress(parts, clamped), shape);
+    return placeBody(shape, poseRotation(...holdAngles(motion, clamped)), centerHeight, out);
+  };
+  const now = new Float64Array(count * 3);
+  const early = new Float64Array(count * 3);
+  const late = new Float64Array(count * 3);
+  for (const time of holdTimes(motion, parts, CHECK_STEP, MAX_CHECK_SAMPLES)) {
     const before = Math.max(0, time - DERIVATIVE_STEP);
     const after = Math.min(hold, time + DERIVATIVE_STEP);
-    const [a, b, c, d, e, f, g, h, k] = rotationAt(time);
-    const r0 = rotationAt(before);
-    const r1 = rotationAt(after);
-    for (let i = 0; i < count; i++) {
-      const bx = body[i * 3];
-      const by = body[i * 3 + 1];
-      const bz = body[i * 3 + 2];
-      const x = a * bx + b * by + c * bz;
-      const y = d * bx + e * by + f * bz;
-      const z = g * bx + h * by + k * bz + centerHeight;
+    placeAt(time, now);
+    placeAt(before, early);
+    placeAt(after, late);
+    for (const i of active) {
+      const o = i * 3;
+      const x = now[o];
+      const y = now[o + 1];
+      const z = now[o + 2];
       if (!isInside(x, y, z, bounds)) outside[i] = 1;
       lowest = Math.min(lowest, z);
       // Positions a short time before and after.
-      const x0 = r0[0] * bx + r0[1] * by + r0[2] * bz;
-      const y0 = r0[3] * bx + r0[4] * by + r0[5] * bz;
-      const z0 = r0[6] * bx + r0[7] * by + r0[8] * bz + centerHeight;
-      const x1 = r1[0] * bx + r1[1] * by + r1[2] * bz;
-      const y1 = r1[3] * bx + r1[4] * by + r1[5] * bz;
-      const z1 = r1[6] * bx + r1[7] * by + r1[8] * bz + centerHeight;
+      const x0 = early[o];
+      const y0 = early[o + 1];
+      const z0 = early[o + 2];
+      const x1 = late[o];
+      const y1 = late[o + 1];
+      const z1 = late[o + 2];
       const span = after - before;
       const vx = (x1 - x0) / span;
       const vy = (y1 - y0) / span;
@@ -1703,10 +1929,10 @@ export function problemFocus(plan, problem, fleet) {
   // The rest concern the hold: its poses at sampled times, or its one pose.
   const { motion } = step;
   const poses =
-    motion && isMoving(motion)
-      ? holdTimes(motion, ROUTE_STEP, MAX_FOCUS_POSES).map((time) => ({
+    motion && movesInHold(step)
+      ? holdTimes(motion, step.parts, ROUTE_STEP, MAX_FOCUS_POSES).map((time) => ({
           time: holdTime + Math.min(time, step.hold),
-          points: placeBody(/** @type {Float32Array} */ (step.body), poseRotation(...holdAngles(motion, time)), step.centerHeight),
+          points: heldPositions(step, time, new Float32Array(count * 3)),
         }))
       : [{ time: holdTime, points: step.to }];
 
@@ -1822,6 +2048,58 @@ function legAt(step, offset) {
 }
 
 /**
+ * @param {Step} step
+ * @returns {boolean} true when the formation or its parts move in the hold of the step
+ */
+function movesInHold(step) {
+  return step.parts !== null || (step.motion !== null && isMoving(step.motion));
+}
+
+/** Room for the points of a formation as its parts move. @type {Float32Array} */
+let partShape = new Float32Array(0);
+/** Room for the points of a formation in 64 bits, for one drone at a time. @type {Float64Array} */
+let pointShape = new Float64Array(0);
+
+/**
+ * Writes the positions of the drones at a time in the hold of a step to a formation.
+ * @param {Step} step
+ * @param {number} time seconds from the start of the hold
+ * @param {Float32Array} out xyz per drone
+ * @returns {Float32Array} `out`
+ */
+function heldPositions(step, time, out) {
+  const body = /** @type {Float32Array} */ (step.body);
+  const motion = /** @type {import('./motion.js').HoldMotion} */ (step.motion);
+  let shape = body;
+  if (step.parts) {
+    if (partShape.length < body.length) partShape = new Float32Array(body.length);
+    shape = placeParts(step.parts, body, partProgress(step.parts, time), partShape.subarray(0, body.length));
+  }
+  return placeBody(shape, poseRotation(...holdAngles(motion, time)), step.centerHeight, out);
+}
+
+/**
+ * The position of one drone at a time in the hold of a step to a formation, in 64 bits.
+ * @param {Step} step
+ * @param {number} drone index
+ * @param {number} time seconds from the start of the hold
+ * @param {number} centerHeight height of the center to add, meters
+ * @param {Float32Array | Float64Array} out xyz
+ */
+function heldPoint(step, drone, time, centerHeight, out) {
+  const body = /** @type {Float32Array} */ (step.body);
+  const motion = /** @type {import('./motion.js').HoldMotion} */ (step.motion);
+  /** @type {Float32Array | Float64Array} */
+  let point = body.subarray(drone * 3, drone * 3 + 3);
+  if (step.parts) {
+    if (pointShape.length < body.length) pointShape = new Float64Array(body.length);
+    placeParts(step.parts, body, partProgress(step.parts, time), pointShape, drone, drone + 1);
+    point = pointShape.subarray(drone * 3, drone * 3 + 3);
+  }
+  return placeBody(point, poseRotation(...holdAngles(motion, time)), centerHeight, out);
+}
+
+/**
  * Writes the position of every drone at one time.
  * @param {Plan} plan
  * @param {number} time seconds from the start of the timeline
@@ -1832,9 +2110,10 @@ export function positionsAt(plan, time, out) {
   const offset = time - step.start;
   const held = offset - step.duration;
   if (held >= 0) {
-    // In the hold a drone is exactly on its target, or on its path as the formation moves.
-    if (held < step.hold && step.motion && isMoving(step.motion)) {
-      placeBody(/** @type {Float32Array} */ (step.body), poseRotation(...holdAngles(step.motion, held)), step.centerHeight, out);
+    // In the hold a drone is exactly on its target, or on its path as the formation and its
+    // parts move.
+    if (held < step.hold && movesInHold(step)) {
+      heldPositions(step, held, out);
     } else {
       out.set(held < step.hold ? step.to : step.end);
     }
@@ -1908,17 +2187,14 @@ export function speedAt(plan, drone, time) {
     const delay = leg.delays ? leg.delays[drone] : 0;
     return rateAt(leg.timing, offset - leg.start - delay) * leg.pathLengths[drone];
   }
-  const { motion, body } = step;
   // The motion starts and ends at rest.
-  if (!motion || !isMoving(motion) || held <= 0 || held >= step.hold) return 0;
+  if (!movesInHold(step) || held <= 0 || held >= step.hold) return 0;
   // The distance that the drone moves in a short time before and after.
   const before = Math.max(0, held - DERIVATIVE_STEP);
   const after = Math.min(step.hold, held + DERIVATIVE_STEP);
-  // A step that moves in its hold always has a body.
-  const point = /** @type {Float32Array} */ (body).subarray(drone * 3, drone * 3 + 3);
   // 64-bit positions: 32-bit ones would lose the small move in rounding.
-  const p0 = placeBody(point, poseRotation(...holdAngles(motion, before)), 0, new Float64Array(3));
-  const p1 = placeBody(point, poseRotation(...holdAngles(motion, after)), 0, new Float64Array(3));
+  const p0 = heldPoint(step, drone, before, 0, new Float64Array(3));
+  const p1 = heldPoint(step, drone, after, 0, new Float64Array(3));
   return Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]) / (after - before);
 }
 
@@ -1931,19 +2207,17 @@ export function speedAt(plan, drone, time) {
  * @returns {Float32Array[]} xyz per point, one list per step
  */
 export function routeOf(plan, drone) {
-  return plan.steps.map(({ legs, motion, body, centerHeight }) => {
-    const times = motion && isMoving(motion) ? holdTimes(motion, ROUTE_STEP, MAX_ROUTE_SAMPLES).slice(1) : [];
+  return plan.steps.map((step) => {
+    const { legs, motion, centerHeight } = step;
+    const times =
+      motion && movesInHold(step) ? holdTimes(motion, step.parts, ROUTE_STEP, MAX_ROUTE_SAMPLES).slice(1) : [];
     const corners = legs.length + 1;
     const route = new Float32Array((corners + times.length) * 3);
     route.set(legs[0].from.subarray(drone * 3, drone * 3 + 3), 0);
     legs.forEach((leg, index) => route.set(leg.to.subarray(drone * 3, drone * 3 + 3), (index + 1) * 3));
-    if (body) {
-      const point = body.subarray(drone * 3, drone * 3 + 3);
-      times.forEach((time, k) => {
-        const out = route.subarray((corners + k) * 3, (corners + k + 1) * 3);
-        placeBody(point, poseRotation(...holdAngles(/** @type {import('./motion.js').HoldMotion} */ (motion), time)), centerHeight, out);
-      });
-    }
+    times.forEach((time, k) => {
+      heldPoint(step, drone, time, centerHeight, route.subarray((corners + k) * 3, (corners + k + 1) * 3));
+    });
     return route;
   });
 }

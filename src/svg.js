@@ -9,6 +9,10 @@
 // Each outline also gets a color: its stroke color, or its fill color when it has no stroke.
 // The reader takes stroke, fill, and color from attributes, from the style attribute, and
 // from the groups around the element. It does not read CSS classes or gradients.
+//
+// The reader also reads the animateTransform elements of the drawing. The outlines under an
+// element with an animated transform are a moving part. The drawing stands as it is at the
+// start of its animations, and `parts.js` moves the parts in the hold of the formation.
 
 import { createRng } from './rng.js';
 import { CLOUD_SIZE } from './shapes.js';
@@ -78,8 +82,69 @@ const PAINT = ['stroke', 'fill', 'color'];
 /**
  * One outline of a drawing.
  * @typedef {object} Outline
- * @property {number[]} points x and y of each point in turn, in drawing units, y down
+ * @property {number[]} points x and y of each point in turn, in drawing units, y down, as the
+ *   drawing is at the start of its animations
  * @property {number[] | null} color red, green, blue, each 0 to 1; null when the outline has no color
+ * @property {number} part index of the moving part that holds the outline; -1 when the outline does not move
+ * @property {number[]} local the points in the frame of the part; `points` when the outline does not move
+ */
+
+/**
+ * The kinds of transform that an animateTransform element can animate, with the count of
+ * numbers in each value: translate tx ty, scale sx sy, rotate angle cx cy, and skewX or skewY angle.
+ */
+const ANIMATED_KINDS = { translate: 2, scale: 2, rotate: 3, skewX: 1, skewY: 1 };
+
+/**
+ * An animation of the transform of an element, from an animateTransform element.
+ * The reader makes each animation a loop: one cycle ends where the next one starts, so a part
+ * can repeat it with no jump.
+ * - When the last value gives the same transform as the first one, such as a turn from 0° to
+ *   360°, one cycle is the animation as it is.
+ * - Otherwise, one cycle goes through the values and back, in two times the duration.
+ * @typedef {object} TransformAnimation
+ * @property {keyof typeof ANIMATED_KINDS} type
+ * @property {number[]} times key times of one cycle, as a share of the cycle: from 0, increasing, below 1
+ * @property {number[][]} values the numbers of the transform at each key
+ * @property {number[]} delta the change of the numbers from the start of one cycle to the start
+ *   of the next one: 360 in the angle of a full turn, else 0
+ * @property {number} period time of one cycle in the drawing, seconds
+ */
+
+/**
+ * A moving part of a drawing: the outlines under one element with an animated transform.
+ * Its transform at a time is the product of its factors, from left to right. A factor is a
+ * fixed transform, or the index of an animation in `Drawing.animations`.
+ * @typedef {object} DrawingPart
+ * @property {(Matrix | number)[]} factors
+ */
+
+/**
+ * The outlines of a drawing, and its moving parts.
+ * @typedef {object} Drawing
+ * @property {Outline[]} outlines
+ * @property {DrawingPart[]} parts
+ * @property {TransformAnimation[]} animations the animations that move the parts
+ */
+
+/**
+ * An element of the drawing as the reader sees it.
+ * @typedef {object} Entry
+ * @property {string} name
+ * @property {Entry | null} parent
+ * @property {Matrix} transform the transform of the element itself
+ * @property {Animated[]} animations the animations of its transform, in document order
+ * @property {boolean} undrawn true when the browser does not draw the element where it stands
+ * @property {Record<string, string>} paint
+ */
+
+/**
+ * One animateTransform element.
+ * @typedef {object} Animated
+ * @property {TransformAnimation | null} animation null for a transform that does not change
+ * @property {Matrix} value the transform at the start of the animation
+ * @property {boolean} additive true when the animation adds to the transform of the element;
+ *   false when it replaces it
  */
 
 /** @type {Matrix} */
@@ -91,12 +156,33 @@ const IDENTITY = [1, 0, 0, 1, 0, 0];
  * @returns {Outline[]}
  */
 export function parseSvg(text) {
+  return readSvg(text).outlines;
+}
+
+/**
+ * Reads the outlines of an SVG drawing, with their colors, and its moving parts.
+ * @param {string} text contents of the SVG file
+ * @returns {Drawing}
+ */
+export function readSvg(text) {
   if (!/<([\w.-]+:)?svg[\s/>]/.test(text)) throw new Error('The file is not an SVG drawing.');
 
+  /** @type {Entry} */
+  const root = { name: '', parent: null, transform: IDENTITY, animations: [], undrawn: false, paint: {} };
   /** Open elements, from the root to the current one. */
-  const stack = [{ name: '', matrix: IDENTITY, undrawn: false, paint: /** @type {Record<string, string>} */ ({}) }];
-  /** @type {Outline[]} */
-  const outlines = [];
+  const stack = [root];
+  /**
+   * Each outline in the units of its own element.
+   * @type {{points: number[], color: number[] | null, entry: Entry}[]}
+   */
+  const shapes = [];
+  /** Elements by id. The first element with an id wins, as in a browser. @type {Map<string, Entry>} */
+  const ids = new Map();
+  /**
+   * Each animation in document order, with the element that it moves, or the id of that element.
+   * @type {{target: Entry | string, animated: Animated}[]}
+   */
+  const animations = [];
 
   for (const match of text.matchAll(TAG)) {
     const [whole, closing, fullName, attributeText = ''] = match;
@@ -114,6 +200,16 @@ export function parseSvg(text) {
     const selfClosing = whole.endsWith('/>');
     const attributes = readAttributes(selfClosing ? attributeText.slice(0, -1) : attributeText);
     const parent = stack[stack.length - 1];
+    if (name === 'animateTransform') {
+      // The animation moves the element that its href names, or else the element that holds it.
+      const animated = readAnimation(attributes);
+      const href = (attributes.href ?? attributes['xlink:href'])?.trim();
+      if (animated && href !== undefined) {
+        if (href.startsWith('#')) animations.push({ target: href.slice(1), animated });
+      } else if (animated && parent !== root) {
+        animations.push({ target: parent, animated });
+      }
+    }
     const style = readStyle(attributes.style ?? '');
     const hidden = attributes.display === 'none' || style.display === 'none';
     /** @type {Record<string, string>} */
@@ -123,22 +219,270 @@ export function parseSvg(text) {
       const value = style[property] ?? attributes[property]?.trim();
       if (value !== undefined && value !== 'inherit') paint[property] = value;
     }
+    /** @type {Entry} */
     const entry = {
       name,
-      matrix: multiply(parent.matrix, parseTransform(attributes.transform ?? '')),
+      parent,
+      transform: parseTransform(attributes.transform ?? ''),
+      animations: [],
       undrawn: parent.undrawn || hidden || UNDRAWN.has(name),
       paint,
     };
+    const id = attributes.id?.trim();
+    if (id && !ids.has(id)) ids.set(id, entry);
 
     if (!entry.undrawn) {
       const color = paintColor(paint.stroke, paint.color) ?? paintColor(paint.fill, paint.color);
       for (const points of shapeOutlines(name, attributes)) {
-        outlines.push({ points: applyMatrix(entry.matrix, points), color });
+        if (points.length >= 4) shapes.push({ points, color, entry });
       }
     }
     if (!selfClosing) stack.push(entry);
   }
-  return outlines.filter((outline) => outline.points.length >= 4);
+  // An href can name an element that comes later in the file, so the animations go to their
+  // elements when the whole file is read. They keep their document order.
+  for (const { target, animated } of animations) {
+    const entry = typeof target === 'string' ? ids.get(target) : target;
+    if (entry) entry.animations.push(animated);
+  }
+  return placeShapes(shapes);
+}
+
+/**
+ * Places the outlines of the drawing as it is at the start of its animations, and finds its
+ * moving parts. The animations of an element come after its outlines in the file, so the
+ * reader places the outlines when it has read the whole file.
+ * @param {{points: number[], color: number[] | null, entry: Entry}[]} shapes
+ * @returns {Drawing}
+ */
+function placeShapes(shapes) {
+  /** @type {TransformAnimation[]} */
+  const animations = [];
+  /** @type {Map<TransformAnimation, number>} */
+  const animationIndex = new Map();
+  /** @type {DrawingPart[]} */
+  const parts = [];
+  /** The part of each element with an animated transform. @type {Map<Entry, {index: number, start: Matrix}>} */
+  const partOfEntry = new Map();
+
+  /** @type {Map<Entry, (Matrix | TransformAnimation)[]>} */
+  const levels = new Map();
+  /**
+   * The transform of one element as factors: fixed transforms and animations.
+   * @param {Entry} entry
+   * @returns {(Matrix | TransformAnimation)[]}
+   */
+  const levelFactors = (entry) => {
+    let factors = levels.get(entry);
+    if (factors) return factors;
+    factors = [entry.transform];
+    for (const { animation, value, additive } of entry.animations) {
+      const factor = animation ?? value;
+      // An animation that replaces the transform also replaces the animations before it.
+      factors = additive ? [...factors, factor] : [factor];
+    }
+    levels.set(entry, factors);
+    return factors;
+  };
+  /** @param {Entry} entry */
+  const moves = (entry) => levelFactors(entry).some((factor) => !Array.isArray(factor));
+  /**
+   * The transform of an element that does not move.
+   * @param {Entry} entry
+   * @returns {Matrix}
+   */
+  const fixedTransform = (entry) =>
+    /** @type {Matrix[]} */ (levelFactors(entry)).reduce((product, factor) => multiply(product, factor), IDENTITY);
+
+  /**
+   * The part of an element with an animated transform: the factors of its transform from the
+   * root down to the element, and the transform at the start of the animations.
+   * @param {Entry} entry
+   */
+  const partOf = (entry) => {
+    let part = partOfEntry.get(entry);
+    if (part) return part;
+    /** @type {Entry[]} */
+    const chain = [];
+    for (let at = /** @type {Entry | null} */ (entry); at; at = at.parent) chain.unshift(at);
+    /** @type {(Matrix | number)[]} */
+    const factors = [];
+    let start = IDENTITY;
+    for (const level of chain) {
+      for (const factor of levelFactors(level)) {
+        if (Array.isArray(factor)) {
+          start = multiply(start, factor);
+          const last = factors[factors.length - 1];
+          if (Array.isArray(last)) factors[factors.length - 1] = multiply(last, factor);
+          else factors.push(factor);
+        } else {
+          start = multiply(start, transformMatrix(factor.type, factor.values[0]));
+          if (!animationIndex.has(factor)) {
+            animationIndex.set(factor, animations.length);
+            animations.push(factor);
+          }
+          factors.push(/** @type {number} */ (animationIndex.get(factor)));
+        }
+      }
+    }
+    part = { index: parts.length, start };
+    parts.push({ factors });
+    partOfEntry.set(entry, part);
+    return part;
+  };
+
+  /** @type {Outline[]} */
+  const outlines = shapes.map(({ points, color, entry }) => {
+    // The fixed transforms between the outline and the nearest element above it that moves.
+    let below = IDENTITY;
+    let at = /** @type {Entry | null} */ (entry);
+    while (at && !moves(at)) {
+      below = multiply(fixedTransform(at), below);
+      at = at.parent;
+    }
+    if (!at) {
+      const placed = applyMatrix(below, points);
+      return { points: placed, color, part: -1, local: placed };
+    }
+    const part = partOf(at);
+    const local = applyMatrix(below, points);
+    return { points: applyMatrix(part.start, local), color, part: part.index, local };
+  });
+  return { outlines, parts, animations };
+}
+
+/**
+ * Reads an animateTransform element. The reader loops every animation, so it does not read
+ * begin, repeatCount, or fill. It moves the parts smoothly, so it does not read calcMode or
+ * keySplines either.
+ * @param {Record<string, string>} attributes
+ * @returns {Animated | null} null when the element does not animate the transform attribute in
+ *   a way that the reader knows
+ */
+function readAnimation(attributes) {
+  if ((attributes.attributeName ?? '').trim() !== 'transform') return null;
+  const type = /** @type {keyof typeof ANIMATED_KINDS} */ ((attributes.type ?? 'translate').trim());
+  if (!Object.hasOwn(ANIMATED_KINDS, type)) return null;
+  /** @param {string} text */
+  const valueOf = (text) => animatedValue(type, text);
+  const { from, to, by } = attributes;
+  let additive = attributes.additive?.trim() === 'sum';
+  /** @type {(number[] | null)[]} */
+  let values = [];
+  if (attributes.values !== undefined) {
+    values = attributes.values
+      .split(';')
+      .map((value) => value.trim())
+      .filter((value) => value !== '')
+      .map(valueOf);
+  } else if (from !== undefined && to !== undefined) {
+    values = [valueOf(from), valueOf(to)];
+  } else if (from !== undefined && by !== undefined) {
+    const start = valueOf(from);
+    const change = valueOf(by);
+    values = [start, start && change && start.map((value, i) => value + change[i])];
+  } else if (by !== undefined) {
+    // An animation with only a change starts at no change and adds to the transform.
+    const change = valueOf(by);
+    if (change) {
+      const start = type === 'rotate' ? [0, change[1], change[2]] : type === 'scale' ? [1, 1] : change.map(() => 0);
+      values = [start, type === 'rotate' ? change : start.map((value, i) => value + change[i])];
+    }
+    additive = attributes.additive?.trim() !== 'replace';
+  }
+  if (values.length === 0 || values.some((value) => value === null)) return null;
+  const keys = /** @type {number[][]} */ (values);
+  const first = keys[0];
+  const last = keys[keys.length - 1];
+  const value = transformMatrix(type, first);
+  const period = readClock(attributes.dur ?? '');
+  const changes = keys.some((key) => key.some((number, i) => number !== first[i]));
+  // An animation with no duration shows its first value and stays there.
+  if (!(period > 0 && period < Infinity) || !changes) return { animation: null, value, additive };
+
+  // Key times must start at 0, end at 1, and grow. Without them, the keys are evenly spaced.
+  let keyTimes = keys.map((unused, i) => i / (keys.length - 1));
+  const asked = (attributes.keyTimes ?? '')
+    .split(';')
+    .map((time) => time.trim())
+    .filter((time) => time !== '')
+    .map(Number);
+  if (
+    asked.length === keys.length &&
+    asked[0] === 0 &&
+    asked[asked.length - 1] === 1 &&
+    asked.every((time, i) => i === 0 || time > asked[i - 1])
+  ) {
+    keyTimes = asked;
+  }
+
+  /** @type {TransformAnimation} */
+  let animation;
+  if (sameMatrix(value, transformMatrix(type, last))) {
+    // The last key is the first key of the next cycle.
+    animation = {
+      type,
+      times: keyTimes.slice(0, -1),
+      values: keys.slice(0, -1),
+      delta: last.map((number, i) => number - first[i]),
+      period,
+    };
+  } else {
+    // Through the keys at two times the speed, and back.
+    animation = {
+      type,
+      times: [...keyTimes.map((time) => time / 2), ...keyTimes.slice(1, -1).reverse().map((time) => 1 - time / 2)],
+      values: [...keys, ...keys.slice(1, -1).reverse()],
+      delta: first.map(() => 0),
+      period: 2 * period,
+    };
+  }
+  return { animation, value, additive };
+}
+
+/**
+ * Reads one value of an animated transform: its numbers, with the defaults of the transform
+ * function for the numbers that it leaves out.
+ * @param {keyof typeof ANIMATED_KINDS} type
+ * @param {string} text
+ * @returns {number[] | null} null when the value has no numbers
+ */
+function animatedValue(type, text) {
+  const numbers = (text.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) ?? []).map(Number);
+  if (numbers.length === 0) return null;
+  const [a, b, c] = numbers;
+  if (type === 'translate') return [a, b ?? 0];
+  if (type === 'scale') return [a, b ?? a];
+  if (type === 'rotate') return [a, b ?? 0, c ?? 0];
+  return [a];
+}
+
+/**
+ * Reads a SMIL clock value: a number with a unit (h, min, s, or ms; seconds when it has no
+ * unit), or a clock such as 0:02 or 00:00:02.5.
+ * @param {string} text
+ * @returns {number} seconds; NaN when the text is not a clock value
+ */
+export function readClock(text) {
+  const value = text.trim();
+  const counted = /^(\d+(?:\.\d*)?|\.\d+)\s*(h|min|s|ms)?$/.exec(value);
+  if (counted) {
+    const unit = counted[2] ?? 's';
+    const seconds = unit === 'h' ? 3600 : unit === 'min' ? 60 : unit === 'ms' ? 0.001 : 1;
+    return Number(counted[1]) * seconds;
+  }
+  const clock = /^(?:(\d+):)?([0-5]?\d):([0-5]\d(?:\.\d+)?)$/.exec(value);
+  if (clock) return Number(clock[1] ?? 0) * 3600 + Number(clock[2]) * 60 + Number(clock[3]);
+  return NaN;
+}
+
+/**
+ * @param {Matrix} m
+ * @param {Matrix} n
+ * @returns {boolean} true when the two transforms are the same, apart from rounding
+ */
+function sameMatrix(m, n) {
+  return m.every((value, i) => Math.abs(value - n[i]) <= 1e-9 * (1 + Math.abs(value) + Math.abs(n[i])));
 }
 
 /**
@@ -195,12 +539,24 @@ export function parseColor(text) {
  * @property {Float32Array} points xyz per point, `CLOUD_SIZE` points
  * @property {Float32Array | null} colors red, green, blue per point, each 0 to 1; -1 in each
  *   channel for a point on an outline with no color; null when no outline has a color
+ * @property {SvgParts | null} parts the moving parts of the drawing; null when it has none
+ */
+
+/**
+ * The moving parts of a drawing, for the points of its candidate cloud.
+ * @typedef {object} SvgParts
+ * @property {TransformAnimation[]} animations
+ * @property {DrawingPart[]} parts the transform of each part, from the frame of the part to
+ *   unit space: x across, and up as the second number
+ * @property {Int32Array} partOf the part of each point; -1 for a point that does not move
+ * @property {Float64Array} local x and y of each point in the frame of its part; 0 for a point that does not move
  */
 
 /**
  * Makes the candidate cloud of an SVG drawing: random points on its outlines, in unit space.
  * The drawing stands in the XZ plane and faces the audience. Its top is up.
- * Each point gets the color of its outline.
+ * Each point gets the color of its outline. The cloud is the drawing at the start of its
+ * animations, and each point on a moving part also gets its place in the frame of the part.
  *
  * The points are in order along the outlines, one outline after the other. The outlines are
  * cut into `CLOUD_SIZE` slices of equal length, and each slice gets one point at a random
@@ -210,12 +566,14 @@ export function parseColor(text) {
  * @returns {SvgCloud}
  */
 export function svgCloud(text, seed) {
-  const outlines = parseSvg(text);
+  const { outlines, parts, animations } = readSvg(text);
 
   // Every segment, with a running total of the lengths, to pick a point with a chance in
   // proportion to the length.
   /** @type {number[]} */
   const segments = [];
+  /** The same segments in the frames of their parts. @type {number[]} */
+  const localSegments = [];
   /** @type {number[]} */
   const lengthUpTo = [];
   /** Outline of each segment. @type {number[]} */
@@ -225,7 +583,7 @@ export function svgCloud(text, seed) {
   let maxX = -Infinity;
   let minY = Infinity;
   let maxY = -Infinity;
-  for (const [index, { points: outline }] of outlines.entries()) {
+  for (const [index, { points: outline, local }] of outlines.entries()) {
     for (let i = 0; i < outline.length; i += 2) {
       minX = Math.min(minX, outline[i]);
       maxX = Math.max(maxX, outline[i]);
@@ -235,6 +593,7 @@ export function svgCloud(text, seed) {
       const length = Math.hypot(outline[i] - outline[i - 2], outline[i + 1] - outline[i - 1]);
       if (length === 0) continue;
       segments.push(outline[i - 2], outline[i - 1], outline[i], outline[i + 1]);
+      localSegments.push(local[i - 2], local[i - 1], local[i], local[i + 1]);
       outlineOf.push(index);
       total += length;
       lengthUpTo.push(total);
@@ -249,6 +608,9 @@ export function svgCloud(text, seed) {
   const cloud = new Float32Array(CLOUD_SIZE * 3);
   const colored = outlines.some((outline) => outline.color !== null);
   const colors = colored ? new Float32Array(CLOUD_SIZE * 3) : null;
+  const moving = parts.length > 0;
+  const partOf = new Int32Array(moving ? CLOUD_SIZE : 0);
+  const local = new Float64Array(moving ? CLOUD_SIZE * 2 : 0);
   let first = 0;
   for (let i = 0; i < CLOUD_SIZE; i++) {
     // One point in each slice of equal length, so the points are in order along the outlines.
@@ -264,9 +626,27 @@ export function svgCloud(text, seed) {
     cloud[i * 3 + 1] = 0;
     // SVG y points down. World z points up.
     cloud[i * 3 + 2] = (centerY - y) / extent;
-    if (colors) colors.set(outlines[outlineOf[first]].color ?? NO_COLOR, i * 3);
+    const outline = outlines[outlineOf[first]];
+    if (colors) colors.set(outline.color ?? NO_COLOR, i * 3);
+    if (moving) {
+      partOf[i] = outline.part;
+      if (outline.part >= 0) {
+        // A transform keeps the shares along a straight segment, so the same share in the
+        // frame of the part gives the same point.
+        local[i * 2] = localSegments[o] + share * (localSegments[o + 2] - localSegments[o]);
+        local[i * 2 + 1] = localSegments[o + 1] + share * (localSegments[o + 3] - localSegments[o + 1]);
+      }
+    }
   }
-  return { points: cloud, colors };
+  if (!moving) return { points: cloud, colors, parts: null };
+  // From drawing units to unit space: about the center, at unit size, with up as the second number.
+  /** @type {Matrix} */
+  const toUnit = [1 / extent, 0, 0, -1 / extent, -centerX / extent, centerY / extent];
+  const unitParts = parts.map(({ factors }) => {
+    const [head, ...rest] = factors;
+    return { factors: Array.isArray(head) ? [multiply(toUnit, head), ...rest] : [toUnit, ...factors] };
+  });
+  return { points: cloud, colors, parts: { animations, parts: unitParts, partOf, local } };
 }
 
 const NO_COLOR = [-1, -1, -1];
@@ -599,29 +979,32 @@ export function parseTransform(text) {
   let result = IDENTITY;
   for (const [, kind, argumentText] of text.matchAll(TRANSFORM)) {
     const values = (argumentText.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) ?? []).map(Number);
-    const [a = 0, b = 0, c = 0] = values;
-    /** @type {Matrix} */
-    let matrix = IDENTITY;
-    if (kind === 'matrix' && values.length === 6) {
-      matrix = values;
-    } else if (kind === 'translate') {
-      matrix = [1, 0, 0, 1, a, b];
-    } else if (kind === 'scale') {
-      matrix = [a, 0, 0, values.length > 1 ? b : a, 0, 0];
-    } else if (kind === 'rotate') {
-      const turn = (a * Math.PI) / 180;
-      const cos = Math.cos(turn);
-      const sin = Math.sin(turn);
-      // rotate(angle, cx, cy) turns about the point (cx, cy).
-      matrix = multiply(multiply([1, 0, 0, 1, b, c], [cos, sin, -sin, cos, 0, 0]), [1, 0, 0, 1, -b, -c]);
-    } else if (kind === 'skewX') {
-      matrix = [1, 0, Math.tan((a * Math.PI) / 180), 1, 0, 0];
-    } else if (kind === 'skewY') {
-      matrix = [1, Math.tan((a * Math.PI) / 180), 0, 1, 0, 0];
-    }
-    result = multiply(result, matrix);
+    result = multiply(result, transformMatrix(kind, values));
   }
   return result;
+}
+
+/**
+ * The matrix of one SVG transform function.
+ * @param {string} kind matrix, translate, scale, rotate, skewX, or skewY
+ * @param {number[]} values the numbers of the function; angles in degrees
+ * @returns {Matrix} no change for a kind that the reader does not know
+ */
+export function transformMatrix(kind, values) {
+  const [a = 0, b = 0, c = 0] = values;
+  if (kind === 'matrix' && values.length === 6) return values;
+  if (kind === 'translate') return [1, 0, 0, 1, a, b];
+  if (kind === 'scale') return [a, 0, 0, values.length > 1 ? b : a, 0, 0];
+  if (kind === 'rotate') {
+    const turn = (a * Math.PI) / 180;
+    const cos = Math.cos(turn);
+    const sin = Math.sin(turn);
+    // rotate(angle, cx, cy) turns about the point (cx, cy).
+    return [cos, sin, -sin, cos, b - cos * b + sin * c, c - sin * b - cos * c];
+  }
+  if (kind === 'skewX') return [1, 0, Math.tan((a * Math.PI) / 180), 1, 0, 0];
+  if (kind === 'skewY') return [1, Math.tan((a * Math.PI) / 180), 0, 1, 0, 0];
+  return IDENTITY;
 }
 
 /**
@@ -629,7 +1012,7 @@ export function parseTransform(text) {
  * @param {Matrix} n second transform
  * @returns {Matrix} the transform that applies `n` and then `m`
  */
-function multiply(m, n) {
+export function multiply(m, n) {
   return [
     m[0] * n[0] + m[2] * n[1],
     m[1] * n[0] + m[3] * n[1],
